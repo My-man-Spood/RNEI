@@ -2,33 +2,46 @@
 --
 -- The API has no "list all items" call. If objlist.lua holds the output of
 -- the `pan Obj` console command, those ids are looked up; otherwise ids are
--- probed in increasing order until a long run of missing ones. Either way
--- one batch is done per logic tick (Catalog.Step), so the game never freezes.
+-- probed in increasing order until a long run of missing ones. The scan is
+-- a background task (tasks.lua), so it only uses a few ms per logic tick.
+--
+-- While scanning, Catalog.Items() grows. Then the variant filter's last pass
+-- (Variants.NewFinalizer, phase "filtering") replaces it with the final list
+-- and Catalog.IsDone() turns true.
 
 local Log = require("rnei/log")
+local Store = require("rnei/store")
 local Text = require("rnei/text")
+local Tasks = require("rnei/tasks")
+local Safe = require("rnei/safe")
 local Variants = require("rnei/variants")
 
 local Catalog = {}
 
-local IDS_PER_TICK = 1500     -- 50 logic ticks per second
 local MAX_MISSES   = 5000     -- probing stops after this many missing ids in a row
 local MAX_ID       = 250000   -- hard safety cap for probing
+
+-- Progress while probing: the end isn't known, so it's estimated from the
+-- last id the previous scan probed (saved), or this guess the first time.
+local KEY_LAST_PROBED   = "RNEI_scan_last_id"
+local GUESS_LAST_PROBED = 75000
+local SCAN_SHARE = 0.75  -- share of the progress bar for the scan; the rest is filtering
 
 local items = {}    -- { {id=, name=, lname=}, ... } in id order
 local byName = {}   -- lowercased name -> the item that name opens
 
-local scan = {
-    ids = nil,     -- ids from objlist.lua, or nil to probe
-    pos = 1,       -- next index into scan.ids
-    nextId = 0,    -- next id to probe
-    misses = 0,    -- missing ids in a row while probing
-    done = false,
-}
+local phase = "scanning"   -- scanning | filtering | done
+local progress = 0         -- 0..1, see Catalog.Progress
 
 function Catalog.Items() return items end
 function Catalog.Count() return #items end
-function Catalog.IsDone() return scan.done end
+function Catalog.IsDone() return phase == "done" end
+
+-- "scanning", then "filtering" (the variant filter's last pass), then "done".
+function Catalog.Phase() return phase end
+
+-- How far the whole scan is, from 0 to 1 (an estimate while probing).
+function Catalog.Progress() return progress end
 
 function Catalog.ByName(name)
     if not name then return nil end
@@ -69,8 +82,8 @@ end
 local function lookup(objId)
     local ok, obj = pcall(config.Obj.FromID, objId)
     if not ok or obj == nil then return nil end
-    local okName, name = pcall(function() return obj.name end)
-    if not okName or type(name) ~= "string" or name == "" or name == "null" then
+    local name = Safe.Read(obj, "name")
+    if type(name) ~= "string" or name == "" or name == "null" then
         return nil
     end
     return { id = objId, name = name, lname = name:lower() }, obj
@@ -88,33 +101,72 @@ local function consider(objId)
     return true
 end
 
-local function scanListedIds()
-    local last = math.min(scan.pos + IDS_PER_TICK - 1, #scan.ids)
-    for i = scan.pos, last do consider(scan.ids[i]) end
-    scan.pos = last + 1
-    scan.nextId = (scan.ids[last] or 0) + 1
-    scan.done = scan.pos > #scan.ids
+---------------------------------------------------------------------------
+-- The background scan, one id per step (see tasks.lua)
+---------------------------------------------------------------------------
+local scan = {
+    ids = nil,          -- ids from objlist.lua, or nil to probe
+    pos = 0,            -- index into scan.ids of the last id looked up
+    nextId = 0,         -- next id to probe
+    misses = 0,         -- missing ids in a row while probing
+    expectedLast = nil, -- estimated last id, for progress while probing
+    lastId = nil,       -- last id looked up, once the scan loop is over
+    filter = nil,       -- the variant filter's last pass, once started
+}
+
+-- While filtering: what the variant filter's last pass is doing, for the
+-- status text. nil otherwise.
+function Catalog.Activity()
+    if phase ~= "filtering" or scan.filter == nil then return nil end
+    return scan.filter:Describe()
 end
 
-local function probeIds()
-    local stop = scan.nextId + IDS_PER_TICK
-    while scan.nextId < stop do
-        local found = consider(scan.nextId)
-        scan.nextId = scan.nextId + 1
-        scan.misses = found and 0 or scan.misses + 1
-        if scan.misses >= MAX_MISSES or scan.nextId > MAX_ID then
-            scan.done = true
-            return
-        end
-    end
+-- Looks up the next id from objlist.lua. Returns true after the last one.
+local function scanListedStep()
+    scan.pos = scan.pos + 1
+    consider(scan.ids[scan.pos])
+    progress = SCAN_SHARE * scan.pos / #scan.ids
+    if scan.pos < #scan.ids then return false end
+    scan.lastId = scan.ids[#scan.ids]
+    return true
 end
 
-local function finish()
-    items = Variants.Finalize(items, byName)
+-- Probes the next id. Returns true once probing should stop.
+local function probeStep()
+    scan.misses = consider(scan.nextId) and 0 or scan.misses + 1
+    scan.nextId = scan.nextId + 1
+    progress = SCAN_SHARE * math.min(1, scan.nextId / scan.expectedLast)
+    if scan.misses < MAX_MISSES and scan.nextId < MAX_ID then return false end
+    scan.lastId = scan.nextId - 1
+    Store.Set(KEY_LAST_PROBED, scan.lastId)   -- the estimate for next time
+    return true
+end
+
+local function finishScan(keptItems)
+    items = keptItems
+    phase, progress = "done", 1
     Log.Info("Item scan complete: {} items (last id {}), hidden: {}",
-        #items, scan.nextId - 1, Variants.Summary())
+        #items, scan.lastId, Variants.Summary())
 end
 
+-- One step of the whole job: scan one id, or, once the scan loop is over,
+-- one step of the variant filter's last pass. Returns true when all is done.
+local function scanStep()
+    if phase == "scanning" then
+        local loopOver = (scan.ids and scanListedStep or probeStep)()
+        if loopOver then
+            phase, progress = "filtering", SCAN_SHARE
+            scan.filter = Variants.NewFinalizer(items, byName)
+        end
+        return false
+    end
+    local finished, keptItems = scan.filter:Step()
+    progress = SCAN_SHARE + (1 - SCAN_SHARE) * scan.filter:Progress()
+    if finished then finishScan(keptItems) end
+    return finished
+end
+
+-- Starts the background scan.
 function Catalog.Start()
     scan.ids = loadIdList()
     if scan.ids then
@@ -122,18 +174,9 @@ function Catalog.Start()
     else
         Log.Info("objlist.lua is empty - scanning item ids instead "
             .. "(run 'pan Obj' and paste into objlist.lua for an exact list)")
+        scan.expectedLast = Store.GetNumber(KEY_LAST_PROBED) or GUESS_LAST_PROBED
     end
-end
-
--- Scans one batch. Returns the index in Catalog.Items() of the first item
--- added, or nil if the scan was already done. When this batch finishes the
--- scan, the list is rebuilt without variants (see Variants.Finalize).
-function Catalog.Step()
-    if scan.done then return nil end
-    local firstNew = #items + 1
-    if scan.ids then scanListedIds() else probeIds() end
-    if scan.done then finish() end
-    return firstNew
+    Tasks.Start("item scan", scanStep)
 end
 
 return Catalog

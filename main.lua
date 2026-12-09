@@ -15,7 +15,10 @@ local Settings = require("rnei/settings")
 local Store = require("rnei/store")
 local Log = require("rnei/log")
 local Owned = require("rnei/owned")
+local Tasks = require("rnei/tasks")
 local Catalog = require("rnei/catalog")
+local Icons = require("rnei/icons")
+local Requirements = require("rnei/requirements")
 local ListPage = require("rnei/listpage")
 local Window = require("rnei/window")
 local FloatButton = require("rnei/floatbutton")
@@ -41,13 +44,27 @@ local function handler(where, fn)
     end
 end
 
+-- Runs a few ms of background work (tasks.lua), then shows the scan's
+-- progress on the floating button and what it found on the list page.
+local itemsShown = 0           -- catalogue items the list page has seen
+local phaseShown = "scanning"  -- the scan phase the list page has seen
+local activityShown = nil      -- the filtering status the list page has seen
+
 local function onLogicTick()
-    local firstNew = Catalog.Step()
-    if firstNew == nil then return end   -- scan already finished
-    if Catalog.IsDone() then
-        ListPage.OnScanFinished()
-    else
-        ListPage.OnItemsAdded(firstNew)
+    Tasks.Tick()
+    FloatButton.SetProgress(Catalog.Progress())
+    local phase = Catalog.Phase()
+    if phase ~= "done" and Catalog.Count() > itemsShown then
+        ListPage.OnItemsAdded(itemsShown + 1)
+        itemsShown = Catalog.Count()
+    end
+    local activity = Catalog.Activity()
+    if phase ~= phaseShown then
+        phaseShown, activityShown = phase, activity
+        if phase == "done" then ListPage.OnScanFinished() else ListPage.OnScanPhaseChanged() end
+    elseif activity ~= activityShown then
+        activityShown = activity
+        ListPage.OnScanPhaseChanged()
     end
 end
 
@@ -75,7 +92,7 @@ end
 
 local function subscribe()
     step("subscribe events")
-    if FEATURES.scan then Event.Logic.Subscribe("RNEI_scan", handler("item scan", onLogicTick)) end
+    if FEATURES.scan then Event.Logic.Subscribe("RNEI_scan", handler("background work", onLogicTick)) end
     if FEATURES.frame then Event.Draw.Subscribe("RNEI_frame", handler("frame", onFrame)) end
     if FEATURES.hotkey then Event.KeyDown.Subscribe("RNEI_key", handler("hotkey", onKeyDown)) end
     if FEATURES.ribbon then
@@ -97,8 +114,10 @@ local function start()
     reportPreviousRun()
     Store.Crumb(Store.CRUMB_SHUTDOWN, "not run")
 
-    step("load item ids")
-    Catalog.Start()
+    step("start background work")
+    Catalog.Start()                    -- background tasks run in this order:
+    Icons.LoadInBackground()           -- the item scan first, then map icons
+    Requirements.LoadInBackground()    -- and quests for the recipe pages
 
     step("build window")
     if not Log.Try("building the window", Window.Build) then

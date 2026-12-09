@@ -17,7 +17,7 @@
 --              DESTROYONDROP / NONBANKABLE, no Discard (Abyssal whip 4178, 14661)
 --   lent       untradeable with a Discard option, the other is tradeable (13444)
 --
--- After the scan (Variants.Finalize), per group of same-named items, for
+-- After the scan (Variants.NewFinalizer), per group of same-named items, for
 -- untradeable copies that only the whole group reveals:
 --   obsolete       a "Convert" option (Rune platebody 1127 vs 45543, which has
 --                  a *higher* id so the scan-time rules miss it)
@@ -26,6 +26,7 @@
 
 local Settings = require("rnei/settings")
 local Log = require("rnei/log")
+local Safe = require("rnei/safe")
 
 local Variants = {}
 
@@ -56,8 +57,7 @@ local paramTypes = {}   -- param name -> ParamType, or false if the client lacks
 
 local function paramType(name)
     if paramTypes[name] == nil then
-        local ok, found = pcall(function() return config.Param[name] end)
-        paramTypes[name] = (ok and found) or false
+        paramTypes[name] = Safe.Read(config.Param, name) or false
         Log.Debug("variant filter: param {} {}", name, paramTypes[name] and "found" or "NOT found")
     end
     return paramTypes[name]
@@ -65,9 +65,7 @@ end
 
 local function hasParam(obj, name)
     local param = paramType(name)
-    if not param then return false end
-    local ok, has = pcall(function() return obj:HasParam(param) end)
-    return ok and has == true
+    return param and Safe.Call(obj, "HasParam", param) == true
 end
 
 local function hasAnyParam(obj, names)
@@ -77,28 +75,35 @@ local function hasAnyParam(obj, names)
     return false
 end
 
+-- Sets facts.paramNames (name -> true) and facts.paramCount.
+local function readParams(obj, facts)
+    local names, count = {}, 0
+    for _, param in pairs(obj.params) do
+        count = count + 1
+        local name = Safe.Read(param, "configName")
+        if name then names[name] = true end
+    end
+    facts.paramNames, facts.paramCount = names, count
+end
+
+-- Sets facts.hasDiscard / facts.hasConvert from the inventory options.
+local function readOptions(obj, facts)
+    for _, option in pairs(obj.interfaceOpNames) do
+        local name = tostring(option):lower()
+        if name == "discard" then facts.hasDiscard = true end
+        if name == "convert" then facts.hasConvert = true end
+    end
+end
+
 -- What the variant rules look at. A field stays nil if it can't be read.
 local function factsOf(obj)
     local facts = {}
-    pcall(function() facts.stackable = obj.stackType == 1 end)
-    pcall(function() facts.tradeable = obj.isTradeable end)
-    pcall(function() facts.onGE = obj.isStockmarket end)
-    pcall(function()
-        local names, count = {}, 0
-        for _, param in pairs(obj.params) do
-            count = count + 1
-            local ok, name = pcall(function() return param.configName end)
-            if ok and name then names[name] = true end
-        end
-        facts.paramNames, facts.paramCount = names, count
-    end)
-    pcall(function()
-        for _, option in pairs(obj.interfaceOpNames) do
-            local name = tostring(option):lower()
-            if name == "discard" then facts.hasDiscard = true end
-            if name == "convert" then facts.hasConvert = true end
-        end
-    end)
+    local stackType, stackTypeRead = Safe.Read(obj, "stackType")
+    if stackTypeRead then facts.stackable = stackType == 1 end
+    facts.tradeable = Safe.Read(obj, "isTradeable")
+    facts.onGE = Safe.Read(obj, "isStockmarket")
+    pcall(readParams, obj, facts)
+    pcall(readOptions, obj, facts)
     return facts
 end
 
@@ -150,11 +155,13 @@ function Variants.Accept(item, obj, listedByName)
 
     local first = listedByName[item.lname] or hiddenBase[item.lname]
     if first == nil then return true end
-    reason = copyReason(factsOf(obj), factsOfItem(first))
+    local facts = factsOf(obj)
+    reason = copyReason(facts, factsOfItem(first))
     if reason then
         hide(item, reason)
         return false
     end
+    item.facts = facts   -- kept, so the last pass doesn't have to look it up again
     return true
 end
 
@@ -182,50 +189,133 @@ local function score(item)
     return (facts.tradeable and 1000 or 0) + (facts.onGE and 500 or 0) + (facts.paramCount or 0)
 end
 
-local function groupByName(items)
-    local groups = {}
-    for _, item in ipairs(items) do
-        local group = groups[item.lname]
-        if group then group[#group + 1] = item else groups[item.lname] = { item } end
-    end
-    return groups
-end
-
--- Hides obsolete copies in each group of same-named items and points
--- listedByName at the best remaining one. Returns the items still listed.
-function Variants.Finalize(items, listedByName)
-    if not Settings.FILTER_VARIANTS then return items end
-
-    local removed = {}
-    for lname, group in pairs(groupByName(items)) do
-        if #group > 1 then
-            for _, item in ipairs(group) do factsOfItem(item) end
-            local hasCurrent = any(group, function(it) return not it.facts.hasConvert end)
-            local hasTradeable = any(group, function(it) return it.facts.tradeable == true end)
-            if hasCurrent and hasTradeable then
-                for _, item in ipairs(group) do
-                    local reason = groupReason(item.facts)
-                    if reason then
-                        removed[item] = true
-                        hide(item, reason)
-                    end
-                end
+-- Hides obsolete copies in one group of same-named items, and points
+-- listedByName at the best remaining one.
+local function checkGroup(lname, group, removed, listedByName)
+    for _, item in ipairs(group) do factsOfItem(item) end
+    local hasCurrent = any(group, function(it) return not it.facts.hasConvert end)
+    local hasTradeable = any(group, function(it) return it.facts.tradeable == true end)
+    if hasCurrent and hasTradeable then
+        for _, item in ipairs(group) do
+            local reason = groupReason(item.facts)
+            if reason then
+                removed[item] = true
+                hide(item, reason)
             end
-
-            local best
-            for _, item in ipairs(group) do
-                if not removed[item] and (best == nil or score(item) > score(best)) then best = item end
-            end
-            if best then listedByName[lname] = best end
         end
     end
 
-    if next(removed) == nil then return items end
-    local kept = {}
-    for _, item in ipairs(items) do
-        if not removed[item] then kept[#kept + 1] = item end
+    local best
+    for _, item in ipairs(group) do
+        if not removed[item] and (best == nil or score(item) > score(best)) then best = item end
     end
-    return kept
+    if best then listedByName[lname] = best end
+end
+
+-- The last pass, done in small steps (see tasks.lua):
+--   "group"    BATCH items per step: group the items by name
+--   "check"    one group of same-named items per step (checkGroup)
+--   "rebuild"  BATCH items per step: the list without the removed items
+-- Grouping and rebuilding are plain Lua table work, so they go in batches;
+-- one item per step would spend more time on step overhead than on work.
+local BATCH = 500
+local Finalizer = {}
+Finalizer.__index = Finalizer
+
+function Variants.NewFinalizer(items, listedByName)
+    return setmetatable({
+        items = items, listedByName = listedByName,
+        stage = "group", index = 0,
+        groups = {},          -- lowercased name -> its items
+        sharedNames = {},     -- names with more than one item, in order found
+        removed = {},         -- item -> true if hidden
+        kept = {},
+    }, Finalizer)
+end
+
+-- Puts an item in its name's group.
+function Finalizer:addToGroup(item)
+    local group = self.groups[item.lname]
+    if group == nil then
+        self.groups[item.lname] = { item }
+    else
+        group[#group + 1] = item
+        if #group == 2 then self.sharedNames[#self.sharedNames + 1] = item.lname end
+    end
+end
+
+function Finalizer:groupStep()
+    if self.index > #self.items then return "check" end
+    local last = math.min(#self.items, self.index + BATCH - 1)
+    for i = self.index, last do self:addToGroup(self.items[i]) end
+    self.index = last
+    return nil
+end
+
+function Finalizer:checkStep()
+    local lname = self.sharedNames[self.index]
+    if lname == nil then return next(self.removed) and "rebuild" or "done" end
+    checkGroup(lname, self.groups[lname], self.removed, self.listedByName)
+    return nil
+end
+
+function Finalizer:rebuildStep()
+    if self.index > #self.items then return "done" end
+    local last = math.min(#self.items, self.index + BATCH - 1)
+    for i = self.index, last do
+        local item = self.items[i]
+        if not self.removed[item] then self.kept[#self.kept + 1] = item end
+    end
+    self.index = last
+    return nil
+end
+
+local STAGE_STEPS = {
+    group = Finalizer.groupStep, check = Finalizer.checkStep, rebuild = Finalizer.rebuildStep,
+}
+
+-- Where each stage starts and ends on the pass's 0..1 progress, roughly in
+-- proportion to the time it takes. "check" is the slow one: it reads the
+-- facts of each group's first item from the game.
+local STAGE_SPAN = {
+    group   = { 0.0, 0.05 },
+    check   = { 0.05, 0.95 },
+    rebuild = { 0.95, 1.0 },
+}
+
+-- What each stage is doing, for the status text.
+local STAGE_TEXT = {
+    group   = "sorting by name",
+    check   = "comparing copies",
+    rebuild = "rebuilding the list",
+}
+
+-- How far the pass is, from 0 to 1.
+function Finalizer:Progress()
+    if self.stage == "done" then return 1 end
+    local list = self.stage == "check" and self.sharedNames or self.items
+    local stageDone = #list > 0 and math.min(1, self.index / #list) or 1
+    local from, to = STAGE_SPAN[self.stage][1], STAGE_SPAN[self.stage][2]
+    return from + (to - from) * stageDone
+end
+
+-- What the pass is doing right now, e.g. "comparing copies 120/3400".
+function Finalizer:Describe()
+    if self.stage == "done" then return "done" end
+    local list = self.stage == "check" and self.sharedNames or self.items
+    return string.format("%s %d/%d", STAGE_TEXT[self.stage], math.min(self.index, #list), #list)
+end
+
+-- Does one small piece of the pass. Returns true and the items still listed
+-- once it's finished, false otherwise.
+function Finalizer:Step()
+    if not Settings.FILTER_VARIANTS then return true, self.items end
+    self.index = self.index + 1
+    local nextStage = STAGE_STEPS[self.stage](self)
+    if nextStage == nil then return false end
+    self.stage, self.index = nextStage, 0
+    if nextStage ~= "done" then return false end
+    return true, next(self.removed) and self.kept or self.items
 end
 
 -- { {id=, reason=}, ... } hidden under this lowercased name.

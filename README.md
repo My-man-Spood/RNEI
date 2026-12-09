@@ -34,6 +34,7 @@ tools/              data builders, icon downloaders, checks
 | `store`, `log` | PersistentDB values, breadcrumbs, the saved error log |
 | `owned` | Ownership of PrettyUI components (destroyed on shutdown) |
 | `catalog`, `variants` | Background item scan; hiding noted / lent / degraded copies |
+| `tasks`, `safe` | Time-budgeted background work (step functions); error-safe API reads |
 | `recipedb`, `sourcedb`, `lazydata` | Lazy-loaded recipe, shop and drop lookups |
 | `window`, `nav` | The PrettyUI window and page navigation |
 | `listpage`, `pager` | Search bar, item grid, page strip |
@@ -41,7 +42,7 @@ tools/              data builders, icon downloaders, checks
 | `rowlist`, `rows` | Scrollable row lists and the rows they show |
 | `icons`, `requirements` | Row icons; level / quest text coloured for the player |
 | `widgets`, `text`, `fonts`, `layout` | UI, string, font and size helpers |
-| `floatbutton`, `ribbon`, `minimenu` | Floating button, plugins-window panel, right-click entry |
+| `floatbutton`, `ribbon`, `minimenu` | Floating button (shows scan progress), plugins-window panel, right-click entry |
 | `diagnostics` | Debug button output (only with `Settings.DEBUG`) |
 
 ## Development

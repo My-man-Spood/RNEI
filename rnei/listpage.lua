@@ -74,8 +74,10 @@ local function updateStatus()
         local last = math.min(#results, first + pageSize() - 1)
         text = formatStr("{}-{} of {}", first, last, #results)
     end
-    if not Catalog.IsDone() then
+    if Catalog.Phase() == "scanning" then
         text = text .. formatStr("   (scanning... {} items found)", Catalog.Count())
+    elseif Catalog.Phase() == "filtering" then
+        text = text .. "   (filtering: " .. (Catalog.Activity() or "starting") .. ")"
     end
     status.content = text
     pager:Update(pageCount(), page, query ~= "")
@@ -243,6 +245,12 @@ function ListPage.OnItemsAdded(firstNew)
         end
     end
     if onThisPage then render() else updateStatus() end
+end
+
+-- The scan moved to its next phase (see Catalog.Phase), or, while
+-- filtering, got further along (see Catalog.Activity).
+function ListPage.OnScanPhaseChanged()
+    updateStatus()
 end
 
 -- The scan finished and the catalogue was rebuilt without variants.

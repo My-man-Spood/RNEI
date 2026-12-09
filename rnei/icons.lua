@@ -9,6 +9,8 @@
 local Log = require("rnei/log")
 local Text = require("rnei/text")
 local Catalog = require("rnei/catalog")
+local Tasks = require("rnei/tasks")
+local Safe = require("rnei/safe")
 
 local Icons = {}
 
@@ -33,7 +35,9 @@ end
 
 ---------------------------------------------------------------------------
 -- Facilities: world-map icons
--- There is no list API, so map element ids are probed once, on first use.
+-- There is no list API, so map element ids are probed once, by a background
+-- task (Icons.LoadInBackground); if an icon is needed before that's done,
+-- the rest is loaded right away.
 ---------------------------------------------------------------------------
 local MAP_MAX_ID     = 60000
 local MAP_MAX_MISSES = 2000   -- stop after this many missing ids in a row
@@ -48,7 +52,7 @@ local FACILITY_ALIASES = {
     ["fire"]                = "range",
 }
 
-local mapSprites = nil    -- lowercased name -> spriteID
+local mapSprites = {}     -- lowercased name -> spriteID
 local isRs3Icon = {}      -- short name -> true if mapSprites holds the rs3 version
 
 local function indexMapIcon(name, sprite)
@@ -69,31 +73,42 @@ local function indexMapIcon(name, sprite)
     end
 end
 
-local function loadMapIcons()
-    mapSprites, isRs3Icon = {}, {}
-    local count, misses, mapId = 0, 0, 0
-    while misses < MAP_MAX_MISSES and mapId < MAP_MAX_ID do
-        local ok, text, sprite, configName = pcall(function()
-            local element = config.MapElement.FromID(mapId)
-            return element.text, element.spriteID, element.configName
-        end)
-        if ok and type(sprite) == "number" and sprite >= 0 then
-            count, misses = count + 1, 0
-            if type(text) == "string" then indexMapIcon(Text.StripTags(text), sprite) end
-            if type(configName) == "string" then indexMapIcon((configName:gsub("_", " ")), sprite) end
-        else
-            misses = misses + 1
-        end
-        mapId = mapId + 1
+local mapProbe = { nextId = 0, misses = 0, found = 0 }
+
+-- Probes one map element id. Returns true when probing is over.
+local function mapIconStep()
+    local ok, element = pcall(config.MapElement.FromID, mapProbe.nextId)
+    local sprite = ok and element ~= nil and Safe.Read(element, "spriteID")
+    if type(sprite) == "number" and sprite >= 0 then
+        mapProbe.found, mapProbe.misses = mapProbe.found + 1, 0
+        local text, configName = Safe.Read(element, "text"), Safe.Read(element, "configName")
+        if type(text) == "string" then indexMapIcon(Text.StripTags(text), sprite) end
+        if type(configName) == "string" then indexMapIcon((configName:gsub("_", " ")), sprite) end
+    else
+        mapProbe.misses = mapProbe.misses + 1
     end
-    Log.Debug("map icons: {} map elements indexed", count)
+    mapProbe.nextId = mapProbe.nextId + 1
+    if mapProbe.misses < MAP_MAX_MISSES and mapProbe.nextId < MAP_MAX_ID then return false end
+    Log.Debug("map icons: {} map elements indexed", mapProbe.found)
+    return true
+end
+
+local mapIconTask = nil
+
+function Icons.LoadInBackground()
+    if mapIconTask == nil then mapIconTask = Tasks.Start("map icons", mapIconStep) end
+end
+
+local function ensureMapIcons()
+    mapIconTask = mapIconTask or Tasks.New("map icons", mapIconStep)
+    Tasks.Finish(mapIconTask)
 end
 
 local reportedFacilities = {}
 
 function Icons.FacilitySprite(facility)
     if Text.IsBlank(facility) then return nil end
-    if mapSprites == nil then loadMapIcons() end
+    ensureMapIcons()
     local name = facility:lower()
     -- "Anvil (Dungeoneering)" -> "anvil", "Range, Fire" -> "range"
     local simple = Text.Trim(name:gsub("%b()", ""):gsub(",.*$", ""))
@@ -109,7 +124,7 @@ end
 
 -- Sorted map icon names, for the debug diagnostics.
 function Icons.MapIconNames()
-    if mapSprites == nil then loadMapIcons() end
+    ensureMapIcons()
     local names = {}
     for name in pairs(mapSprites) do names[#names + 1] = name end
     table.sort(names)

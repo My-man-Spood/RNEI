@@ -7,7 +7,7 @@
 cd "$(dirname "$0")/.." || exit 1
 LUAC="${LUAC:-$(command -v luac || echo /c/Users/owned/AppData/Local/Programs/Lua/bin/luac.exe)}"
 
-KNOWN=" assert error ipairs pairs pcall xpcall debug print require select tonumber tostring type next setmetatable getmetatable rawget rawset string table math os utf8
+KNOWN=" assert error ipairs pairs pcall xpcall debug print require select tonumber tostring type next setmetatable getmetatable rawget rawset string table math os coroutine utf8
  ui id config Event Mouse Keyboard PersistentDB formatStr Vector2 Vector4 GameKey Player NPCList Inventory MiniMenu HTTPRequest Plugin PluginPermissions SkillType ExecuteConsoleCommand PluginShutdown prettyui "
 
 # generated data files are skipped (too big, no globals)

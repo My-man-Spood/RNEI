@@ -1,6 +1,9 @@
 -- The floating button: a small always-on-screen "RNEI" button. Clicking it
 -- opens / closes the window; pressing and moving drags it around. Turned on
 -- and off from the plugins window panel; state and position are saved.
+-- While the item scan runs, a translucent bar fills the button from left to
+-- right (FloatButton.SetProgress), so the scan can be followed without
+-- opening the window.
 --
 -- It lives on the screen-level plugin layer, outside the PrettyUI window, so
 -- it is made of raw components (see owned.lua for why the window isn't).
@@ -22,6 +25,7 @@ local FloatButton = {}
 local WIDTH, HEIGHT = 56, 28
 local CLICK_SLOP = 4                -- moved less than this = a click, not a drag
 local DEFAULT_X, DEFAULT_Y = 300, 120
+local PROGRESS_COLOUR = Vector4.new(0.25, 0.85, 0.35, 0.45)   -- translucent green
 
 local KEY_ON = "RNEI_float_on"
 local KEY_X, KEY_Y = "RNEI_float_x", "RNEI_float_y"
@@ -29,6 +33,9 @@ local KEY_X, KEY_Y = "RNEI_float_x", "RNEI_float_y"
 local screen = nil    -- the screen-level layer
 local button = nil    -- layer holding the button
 local catcher = nil   -- invisible layer that takes the mouse
+local progressBar = nil
+local progress = 1    -- 0..1; 1 = nothing in progress, bar hidden
+local barWidth = nil  -- the bar's current width in pixels
 local drag = nil      -- while dragging: { mouseX, mouseY, startX, startY }
 
 local function mousePosition()
@@ -86,6 +93,22 @@ function FloatButton.OnFrame()
     button:SetPos(x, y)
 end
 
+local function showProgress()
+    if not progressBar then return end
+    progressBar.hidden = progress >= 1
+    local width = math.max(1, math.floor(WIDTH * progress))
+    if progress < 1 and width ~= barWidth then   -- resize only when a pixel changes
+        barWidth = width
+        progressBar:SetSize(width, HEIGHT)
+    end
+end
+
+-- Shows how far a job is (0..1) as a bar over the button; 1 hides it.
+function FloatButton.SetProgress(fraction)
+    progress = fraction
+    showProgress()
+end
+
 local function build()
     screen = ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__PLUGIN_BUILD_LAYER_TOP)
     button = Widgets.Block(ui.Layer.new(screen))
@@ -95,6 +118,11 @@ local function build()
     face.stylesheetID = id.StyleSheet.BUTTON_DEFAULT
     Widgets.Place(face, 0, 0, WIDTH, HEIGHT)
     face.label = "RNEI"
+    progressBar = Widgets.Block(ui.Rectangle.new(button))   -- over the face
+    progressBar.colour = PROGRESS_COLOUR
+    progressBar.fill = true
+    progressBar:SetPos(0, 0)
+    showProgress()
 
     catcher = Widgets.Block(ui.Layer.new(screen))
     Widgets.Hook(catcher, ui.Hook.ONCLICK, startDrag)

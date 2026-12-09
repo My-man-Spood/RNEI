@@ -1,0 +1,41 @@
+{
+  "title": "RNEI: background work without frame hitches",
+  "description": "The item scan, the variant filter's last pass, and map icon / quest loading run as time-budgeted step functions on the client's own Lua thread.",
+  "steps": [
+    {
+      "file": "main.lua",
+      "line": 118,
+      "description": "### Queued at startup\n\nThree background tasks run in order: the item scan, then map icons, then quests. Map icons and quests used to load on the first item or recipe page opened, which made that click stall."
+    },
+    {
+      "file": "main.lua",
+      "line": 53,
+      "description": "### One budget per logic tick\n\n`Tasks.Tick()` does a few ms of work. Then the floating button's bar gets the scan's progress, and the list page gets new items and the scan's phase (scanning, filtering, done)."
+    },
+    {
+      "file": "rnei/tasks.lua",
+      "line": 8,
+      "description": "### Step functions, not coroutines\n\nThe first version used coroutines, and the client crashed natively soon after the scan finished. That crash type fits game API calls made from a coroutine's Lua thread, which is freed once the coroutine ends.\n\nA task is now a step function: each call does one small piece of work and returns `true` when finished. Every API call runs on the client's own Lua thread."
+    },
+    {
+      "file": "rnei/tasks.lua",
+      "line": 63,
+      "description": "### The budget loop\n\nIt calls the oldest task's step until `Settings.BACKGROUND_MS` (4 ms) is used. Each task leaves a breadcrumb in `RNEI_crumb_task` when it starts and when it finishes, so `tools/read_errlog.py` shows what was running if the client crashes again."
+    },
+    {
+      "file": "rnei/catalog.lua",
+      "line": 147,
+      "description": "### The scan as a state machine\n\nThe scan keeps its position in the `scan` table: one id per step, then one step of the variant filter's last pass. `Catalog.Progress()` comes from the same state."
+    },
+    {
+      "file": "rnei/variants.lua",
+      "line": 277,
+      "description": "### The last pass in three stages, with progress\n\nGroup items by name, compare the copies in each group of same-named items, then rebuild the list. Grouping and rebuilding are plain table work, done 500 items per step. Comparing does one group per step. It reuses the facts `Accept` worked out during the scan (`item.facts`).\n\n`STAGE_SPAN` maps each stage onto the pass's 0–1 progress, and the comparing stage gets most of it. The catalogue puts that on the last 25% of the floating button's bar. `Describe()` feeds the list page's status text, e.g. \"filtering: comparing copies 120/3400\"."
+    },
+    {
+      "file": "rnei/safe.lua",
+      "line": 17,
+      "description": "### Less garbage, smaller GC pauses\n\n`pcall(function() ... end)` in the hot paths created a closure per call, tens of thousands of them. `Safe.Read` / `Safe.Call` pass a shared function to `pcall` instead."
+    }
+  ]
+}

@@ -4,17 +4,17 @@
   "steps": [
     {
       "file": "main.lua",
-      "line": 89,
+      "line": 106,
       "description": "### Entry point owns the lifecycle\n\nModules now have no side effects when required. `start()` does everything in order (destroy PrettyUI leftovers, clear the error log, scan setup, build the window, subscribe), with a breadcrumb per step. It stops early if PrettyUI is missing instead of failing later."
     },
     {
       "file": "main.lua",
-      "line": 37,
+      "line": 40,
       "description": "### One wrapper per event handler\n\nThe old code stacked `live(safe(...))` and an extra `pcall`, so errors were caught two or three times. `handler()` does both jobs once: it does nothing after shutdown (`alive`) and sends errors to the saved log (`Log.Guard`)."
     },
     {
       "file": "main.lua",
-      "line": 117,
+      "line": 136,
       "description": "### Shutdown is unchanged on purpose\n\nStill no `Unsubscribe` and no destroying our own components, because that crashed `prl`. Only the PrettyUI-owned objects are destroyed (see `rnei/owned.lua`)."
     },
     {
@@ -39,13 +39,8 @@
     },
     {
       "file": "rnei/variants.lua",
-      "line": 142,
+      "line": 148,
       "description": "### Variant filter: named rules\n\nThe rules are now small functions (`ownReason`, `copyReason`, `groupReason`), and the four copy-pasted hide blocks became `hide` / `hideAsBase`. Each item's `obj` is passed in from the scan rather than fetched again with `FromID` up to five times."
-    },
-    {
-      "file": "rnei/catalog.lua",
-      "line": 131,
-      "description": "### Scan step reports, the page reacts\n\n`Catalog.Step()` returns the index of the first new item. `main.lua` passes it to `ListPage.OnItemsAdded`, or to `OnScanFinished` (which refilters once) when the scan is complete. This removes the old double render at the end of the scan."
     }
   ]
 }

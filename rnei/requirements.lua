@@ -3,6 +3,8 @@
 
 local Log = require("rnei/log")
 local Text = require("rnei/text")
+local Tasks = require("rnei/tasks")
+local Safe = require("rnei/safe")
 
 local Requirements = {}
 
@@ -37,14 +39,16 @@ end
 
 ---------------------------------------------------------------------------
 -- Quests
--- There is no list API, so quest ids are probed once, on first use.
+-- There is no list API, so quest ids are probed once, by a background task
+-- (Requirements.LoadInBackground); if they're needed before that's done,
+-- the rest is loaded right away.
 -- QuestType has name, iconID and hasStartedQuest / hasFinishedQuest.
 ---------------------------------------------------------------------------
 local QUEST_MAX_ID     = 5000
 local QUEST_MAX_MISSES = 300
 local MIN_QUEST_NAME   = 4   -- shorter names match too much by accident
 
-local quests = nil           -- { {lname=, quest=}, ... }, longest name first
+local quests = {}            -- { {lname=, quest=}, ... }, longest name first once loaded
 local anyQuestIcon = nil     -- a valid quest sprite, for texts without a match
 
 local function questIcon(quest)
@@ -53,26 +57,36 @@ local function questIcon(quest)
     return nil
 end
 
-local function loadQuests()
-    quests = {}
-    local misses, questId = 0, 0
-    while misses < QUEST_MAX_MISSES and questId < QUEST_MAX_ID do
-        local ok, quest, name = pcall(function()
-            local q = config.Quest.FromID(questId)
-            return q, q.name
-        end)
-        if ok and type(name) == "string" and name ~= "" and name ~= "null" then
-            misses = 0
-            quests[#quests + 1] = { lname = Text.StripTags(name):lower(), quest = quest }
-            anyQuestIcon = anyQuestIcon or questIcon(quest)
-        else
-            misses = misses + 1
-        end
-        questId = questId + 1
+local questProbe = { nextId = 0, misses = 0 }
+
+-- Probes one quest id. Returns true when probing is over.
+local function questStep()
+    local ok, quest = pcall(config.Quest.FromID, questProbe.nextId)
+    local name = ok and quest ~= nil and Safe.Read(quest, "name")
+    if type(name) == "string" and name ~= "" and name ~= "null" then
+        questProbe.misses = 0
+        quests[#quests + 1] = { lname = Text.StripTags(name):lower(), quest = quest }
+        anyQuestIcon = anyQuestIcon or questIcon(quest)
+    else
+        questProbe.misses = questProbe.misses + 1
     end
+    questProbe.nextId = questProbe.nextId + 1
+    if questProbe.misses < QUEST_MAX_MISSES and questProbe.nextId < QUEST_MAX_ID then return false end
     -- longest first, so "Recipe for Disaster: ..." wins over "Recipe for Disaster"
     table.sort(quests, function(a, b) return #a.lname > #b.lname end)
     Log.Debug("quests: {} found", #quests)
+    return true
+end
+
+local questTask = nil
+
+function Requirements.LoadInBackground()
+    if questTask == nil then questTask = Tasks.Start("quests", questStep) end
+end
+
+local function ensureQuests()
+    questTask = questTask or Tasks.New("quests", questStep)
+    Tasks.Finish(questTask)
 end
 
 -- Quest names found in the text, as { first=, last=, quest= } in text order.
@@ -112,7 +126,7 @@ end
 -- needs it finished. Returns the text, the icon sprite (or nil) and whether
 -- any quest was found.
 function Requirements.QuestText(requirement)
-    if quests == nil then Log.Try("loading quests", loadQuests) end
+    ensureQuests()
     local matches = findQuests(requirement)
     if #matches == 0 then return requirement, nil, false end
 
