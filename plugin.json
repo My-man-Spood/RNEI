@@ -1,6 +1,6 @@
 {
   "name": "RNEI",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "contactEmailAddress": "ownedstuff@hotmail.fr",
   "hasRibbonIcon": true,
   "requiredDependencies": {

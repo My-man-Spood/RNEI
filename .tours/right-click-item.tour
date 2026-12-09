@@ -1,0 +1,26 @@
+{
+  "title": "RNEI: right-click opens the item page",
+  "description": "\"Search on RNEI\" opens the right-clicked item's own page, with the list searched for its name underneath, so Back shows the search results.",
+  "steps": [
+    {
+      "file": "rnei/minimenu.lua",
+      "line": 97,
+      "description": "### The menu entry carries the item's id\n\n`MiniMenuReady` fires every logic tick while the menu is closed. Each distinct item name gets one entry, passing the name and, when it can be read, the exact id of the item that was right-clicked."
+    },
+    {
+      "file": "rnei/minimenu.lua",
+      "line": 35,
+      "description": "### Finding the id without docs\n\nObjType has no documented id field, so a few likely names are tried. A field counts only when `config.Obj.FromID` gives back an item with the same name. After the first success the field is just read, so the per-tick cost stays one table read. The console logs which field worked."
+    },
+    {
+      "file": "rnei/minimenu.lua",
+      "line": 58,
+      "description": "### Search first, then the page on top\n\n`Nav.Home()` empties the history and shows the list, which is then searched for the name. Opening the item page from there leaves the history empty too."
+    },
+    {
+      "file": "rnei/nav.lua",
+      "line": 53,
+      "description": "### Why Back lands on the search\n\nWith no history, Back calls `Nav.Home()`. That shows the list page, and it still holds the search for the item's name. If no id field works, the menu opens the item listed under that name instead (`Catalog.ByName`)."
+    }
+  ]
+}

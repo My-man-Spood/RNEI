@@ -10,7 +10,7 @@ Requires the **PrettyUI** plugin (`requiredDependencies` in `plugin.json`).
 ## Using it
 
 - **Alt+R** opens / closes the search window.
-- Right-click an item (backpack, bank, ground) → **Search on RNEI**.
+- Right-click an item (backpack, bank, ground) → **Search on RNEI** opens that item's page; Back shows the search results for its name.
 - The plugins window's RNEI panel has an **Open RNEI** button and a
   **floating button** toggle.
 - Click a tile for the item page; click a recipe row for the recipe page;
