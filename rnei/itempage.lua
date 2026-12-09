@@ -11,6 +11,7 @@ local Rows = require("rnei/rows")
 local Nav = require("rnei/nav")
 local RecipeDB = require("rnei/recipedb")
 local SourceDB = require("rnei/sourcedb")
+local ItemDB = require("rnei/itemdb")
 
 local ItemPage = {}
 
@@ -19,23 +20,26 @@ local LOW_ALCH, HIGH_ALCH = 0.4, 0.6   -- share of the item's value
 local page          -- TwoColumn page; page.lines[1] is the examine text
 local priceCells    -- { ge, lowAlch, highAlch } on the second header line
 
--- ObjType has no documented examine field; try likely names.
-local function examineText(obj)
-    for _, field in ipairs({ "examine", "examineText", "desc", "description" }) do
-        local ok, value = pcall(function() return obj[field] end)
-        if ok and type(value) == "string" and value ~= "" then return value end
-    end
-    return nil
+-- The API has no examine text: it comes from the wiki (items.lua).
+local function examineText(item)
+    return ItemDB.Examine(item.id) or "(no examine text known)"
 end
 
-local function showPrices(obj)
+-- GE price from the wiki (prices.lua); the API only says if the item is on the GE.
+local function gePrice(item, onGE)
+    if onGE == false then return "not tradeable" end
+    local price = ItemDB.Price(item.name)
+    return price and Text.FormatGp(price) or "-"
+end
+
+local function showPrices(item, obj)
     local cost, onGE
     if obj then
         pcall(function() cost = obj.cost end)
         pcall(function() onGE = obj.isStockmarket end)
     end
     local hasValue = type(cost) == "number" and cost > 0
-    priceCells[1].content = Text.Label("GE", onGE == false and "not tradeable" or "-")  -- no GE price API yet
+    priceCells[1].content = Text.Label("GE", gePrice(item, onGE))
     priceCells[2].content = Text.Label("Low alch", hasValue and Text.FormatGp(cost * LOW_ALCH) or "-")
     priceCells[3].content = Text.Label("High alch", hasValue and Text.FormatGp(cost * HIGH_ALCH) or "-")
 end
@@ -67,9 +71,9 @@ local function open(item)
     local lineChars = page.geometry.lineChars
 
     page.title.content = item.name .. " " .. Text.Colour(Text.YELLOW, "[" .. item.id .. "]")
-    page.lines[1].content = obj and examineText(obj) or "(examine text not available)"
+    page.lines[1].content = examineText(item)
     Widgets.SetItemIcon(page.icon, item.id)
-    showPrices(obj)
+    showPrices(item, obj)
 
     -- the data files are loaded on the first item page opened
     local crafting, uses = RecipeDB.Sources(item.name), RecipeDB.Uses(item.name)

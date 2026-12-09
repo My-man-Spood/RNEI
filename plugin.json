@@ -6,5 +6,9 @@
   "requiredDependencies": {
     "prettyui": 6398181
   },
-  "optionalDependencies": {}
+  "optionalDependencies": {},
+  "optionalPermissions": ["httpAccess"],
+  "urls": {
+    "wiki": "https://runescape.wiki/"
+  }
 }

@@ -26,4 +26,9 @@ Settings.BACKGROUND_MS = 4
 -- results (see variants.lua).
 Settings.FILTER_VARIANTS = true
 
+-- Run the storage / HTTP limits test at startup (rnei/probe.lua); results
+-- are saved for tools/read_errlog.py. For the HTTP part, first run
+-- "ppe RNEI httpAccess" in the console.
+Settings.PROBE = false
+
 return Settings

@@ -2,7 +2,7 @@
 
 A RuneScape (beta client) Lua plugin for searching the game's items and seeing
 where each one comes from (crafting recipes, shops, monster drops) and what it
-is used in. Recipe, shop and drop data come from the
+is used in. Recipe, shop, drop, examine text and GE price data come from the
 [RuneScape Wiki](https://runescape.wiki) (CC BY-NC-SA 3.0).
 
 Requires the **PrettyUI** plugin (`requiredDependencies` in `plugin.json`).
@@ -23,6 +23,7 @@ main.lua            startup, event subscriptions, PluginShutdown
 rnei/               the plugin's code (one module per concern, see below)
 recipes.lua         generated data (tools/build_recipes.py)
 shops.lua, drops.lua  generated data (tools/build_sources.py)
+items.lua, prices.lua generated data (tools/build_items.py)
 objlist.lua         optional: paste the `pan Obj` console output here
 resources/          ribbon icon, skill icons, spell / process icons
 tools/              data builders, icon downloaders, checks
@@ -35,7 +36,7 @@ tools/              data builders, icon downloaders, checks
 | `owned` | Ownership of PrettyUI components (destroyed on shutdown) |
 | `catalog`, `variants` | Background item scan; hiding noted / lent / degraded copies |
 | `tasks`, `safe` | Time-budgeted background work (step functions); error-safe API reads |
-| `recipedb`, `sourcedb`, `lazydata` | Lazy-loaded recipe, shop and drop lookups |
+| `recipedb`, `sourcedb`, `itemdb`, `lazydata` | Lazy-loaded recipe, shop, drop, examine text and GE price lookups |
 | `window`, `nav` | The PrettyUI window and page navigation |
 | `listpage`, `pager` | Search bar, item grid, page strip |
 | `itempage`, `recipepage`, `twocolumn` | The two detail pages and their shared frame |
@@ -44,6 +45,7 @@ tools/              data builders, icon downloaders, checks
 | `widgets`, `text`, `fonts`, `layout` | UI, string, font and size helpers |
 | `floatbutton`, `ribbon`, `minimenu` | Floating button (shows scan progress), plugins-window panel, right-click entry |
 | `diagnostics` | Debug button output (only with `Settings.DEBUG`) |
+| `probe` | One-off storage / HTTP limits test (only with `Settings.PROBE`) |
 
 ## Development
 
@@ -55,7 +57,7 @@ tools/              data builders, icon downloaders, checks
 - **Never unsubscribe events or destroy RNEI's own components in
   `PluginShutdown`**: it crashes the client on reload (`prl`). See the top of
   `main.lua`.
-- Rebuild the data with `python tools/build_recipes.py` and
-  `python tools/build_sources.py` (add `--refresh` to re-download; downloads
+- Rebuild the data with `python tools/build_recipes.py`,
+  `python tools/build_sources.py` and `python tools/build_items.py` (add `--refresh` to re-download; downloads
   are cached in `tools/cache/`). Icons: `tools/fetch_skill_icons.sh`,
   `tools/fetch_process_icons.py`, `tools/make_ribbon_icon.py`.
