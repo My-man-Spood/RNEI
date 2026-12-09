@@ -1,0 +1,7 @@
+# Raw wiki downloads (~94 MB); rebuild with tools/build_recipes.py --refresh
+# and tools/build_sources.py --refresh
+tools/cache/
+
+# Python bytecode
+__pycache__/
+*.pyc

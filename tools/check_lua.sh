@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Syntax-check every plugin Lua file and list the globals each one uses.
+# Run from anywhere:  bash tools/check_lua.sh
+# Any global that isn't standard Lua or part of the game API is probably a
+# typo or a name used before its `local` declaration.
+cd "$(dirname "$0")/.." || exit 1
+LUAC="${LUAC:-/c/Users/owned/AppData/Local/Programs/Lua/bin/luac.exe}"
+
+KNOWN=" assert error ipairs pairs pcall print require select tonumber tostring type next setmetatable getmetatable rawget rawset string table math os utf8
+ ui id config Event Mouse Keyboard PersistentDB formatStr Vector2 Vector4 GameKey Player NPCList Inventory MiniMenu HTTPRequest Plugin PluginPermissions SkillType ExecuteConsoleCommand PluginShutdown "
+
+status=0
+for f in *.lua; do
+    if ! "$LUAC" -p "$f"; then
+        echo "SYNTAX ERROR  $f"; status=1; continue
+    fi
+    unknown=$("$LUAC" -l -l -p "$f" \
+        | grep -oE '(GETTABUP|SETTABUP).*_ENV "[A-Za-z_][A-Za-z0-9_]*"' \
+        | sed -E 's/.*_ENV "([^"]+)"/\1/' | sort -u \
+        | while read -r g; do [[ "$KNOWN" == *" $g "* ]] || echo "$g"; done)
+    if [ -n "$unknown" ]; then
+        echo "CHECK GLOBALS $f: $(echo $unknown)"; status=1
+    else
+        echo "OK            $f"
+    fi
+done
+exit $status
