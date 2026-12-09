@@ -1,1 +1,60 @@
 # RNEI
+
+A RuneScape (beta client) Lua plugin for searching the game's items and seeing
+where each one comes from (crafting recipes, shops, monster drops) and what it
+is used in. Recipe, shop and drop data come from the
+[RuneScape Wiki](https://runescape.wiki) (CC BY-NC-SA 3.0).
+
+Requires the **PrettyUI** plugin (`requiredDependencies` in `plugin.json`).
+
+## Using it
+
+- **Alt+R** opens / closes the search window.
+- Right-click an item (backpack, bank, ground) → **Search on RNEI**.
+- The plugins window's RNEI panel has an **Open RNEI** button and a
+  **floating button** toggle.
+- Click a tile for the item page; click a recipe row for the recipe page;
+  click items in a recipe to follow them. The back arrow returns.
+
+## Layout
+
+```
+main.lua            startup, event subscriptions, PluginShutdown
+rnei/               the plugin's code (one module per concern, see below)
+recipes.lua         generated data (tools/build_recipes.py)
+shops.lua, drops.lua  generated data (tools/build_sources.py)
+objlist.lua         optional: paste the `pan Obj` console output here
+resources/          ribbon icon, skill icons, spell / process icons
+tools/              data builders, icon downloaders, checks
+```
+
+| Module | What it does |
+|---|---|
+| `settings` | Debug switch, feature switches, variant filter switch |
+| `store`, `log` | PersistentDB values, breadcrumbs, the saved error log |
+| `owned` | Ownership of PrettyUI components (destroyed on shutdown) |
+| `catalog`, `variants` | Background item scan; hiding noted / lent / degraded copies |
+| `recipedb`, `sourcedb`, `lazydata` | Lazy-loaded recipe, shop and drop lookups |
+| `window`, `nav` | The PrettyUI window and page navigation |
+| `listpage`, `pager` | Search bar, item grid, page strip |
+| `itempage`, `recipepage`, `twocolumn` | The two detail pages and their shared frame |
+| `rowlist`, `rows` | Scrollable row lists and the rows they show |
+| `icons`, `requirements` | Row icons; level / quest text coloured for the player |
+| `widgets`, `text`, `fonts`, `layout` | UI, string, font and size helpers |
+| `floatbutton`, `ribbon`, `minimenu` | Floating button, plugins-window panel, right-click entry |
+| `diagnostics` | Debug button output (only with `Settings.DEBUG`) |
+
+## Development
+
+- After editing Lua, run `bash tools/check_lua.sh`: a syntax check plus a list
+  of unexpected globals (usually a typo). It needs Lua 5.4's `luac` on `PATH`
+  or in `$LUAC`.
+- Errors caught at runtime are saved in the game's plugin storage. Read
+  them, and the startup / shutdown breadcrumbs, with `python tools/read_errlog.py`.
+- **Never unsubscribe events or destroy RNEI's own components in
+  `PluginShutdown`**: it crashes the client on reload (`prl`). See the top of
+  `main.lua`.
+- Rebuild the data with `python tools/build_recipes.py` and
+  `python tools/build_sources.py` (add `--refresh` to re-download; downloads
+  are cached in `tools/cache/`). Icons: `tools/fetch_skill_icons.sh`,
+  `tools/fetch_process_icons.py`, `tools/make_ribbon_icon.py`.

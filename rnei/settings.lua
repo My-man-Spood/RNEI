@@ -1,0 +1,25 @@
+-- Switches for RNEI, meant to be edited by hand.
+
+local Settings = {}
+
+-- More console output, and a Debug button on item pages that prints the
+-- item's properties and the copies the variant filter hid.
+Settings.DEBUG = false
+
+-- Parts of the plugin that can be turned off one at a time. They were added
+-- to find what made reloading (prl) crash the client; leave them on otherwise.
+Settings.FEATURES = {
+    scan    = true, -- Event.Logic: background item scan
+    frame   = true, -- Event.Draw: floating button dragging, resize settling
+    hotkey  = true, -- Event.KeyDown: Alt+R opens / closes the window
+    menu    = true, -- Event.MiniMenuReady: right-click "Search on RNEI"
+    ribbon  = true, -- Event.ContentLayerReady: panel in the plugins window
+    icons   = true, -- Sprite:SetAssociatedObject (item icons)
+    uiHooks = true, -- Subscribe() hooks on our components (clicks, wheel)
+}
+
+-- Hide noted / lent / degraded / obsolete copies of items from the search
+-- results (see variants.lua).
+Settings.FILTER_VARIANTS = true
+
+return Settings

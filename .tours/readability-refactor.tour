@@ -1,0 +1,51 @@
+{
+  "title": "RNEI: itembrowser.lua split into rnei/ modules",
+  "description": "How the 2,500-line itembrowser.lua became one module per concern, and the decisions behind the new structure.",
+  "steps": [
+    {
+      "file": "main.lua",
+      "line": 89,
+      "description": "### Entry point owns the lifecycle\n\nModules now have no side effects when required. `start()` does everything in order (destroy PrettyUI leftovers, clear the error log, scan setup, build the window, subscribe), with a breadcrumb per step. It stops early if PrettyUI is missing instead of failing later."
+    },
+    {
+      "file": "main.lua",
+      "line": 37,
+      "description": "### One wrapper per event handler\n\nThe old code stacked `live(safe(...))` and an extra `pcall`, so errors were caught two or three times. `handler()` does both jobs once: it does nothing after shutdown (`alive`) and sends errors to the saved log (`Log.Guard`)."
+    },
+    {
+      "file": "main.lua",
+      "line": 117,
+      "description": "### Shutdown is unchanged on purpose\n\nStill no `Unsubscribe` and no destroying our own components, because that crashed `prl`. Only the PrettyUI-owned objects are destroyed (see `rnei/owned.lua`)."
+    },
+    {
+      "file": "rnei/nav.lua",
+      "line": 38,
+      "description": "### Navigation replaces cross-calls between pages\n\nPages register `{ view, Open }` and rows carry a link (`{ page = \"recipe\", arg = recipe }`). This removes the circular dependencies between the list, item and recipe pages, and the `Browser.X` checks that stood in for forward declarations. `Back` and `Refresh` were two copies of the same `page.kind` switch and now both reuse `Nav.Open`."
+    },
+    {
+      "file": "rnei/window.lua",
+      "line": 103,
+      "description": "### Window: PrettyUI frame, pages inside\n\nPage coordinates are now relative to the content area, so the old `- VIEW_Y` arithmetic is gone. The `SetSize` wrapper (PrettyUI 1.3.3 has no resize callback) calls `applySize`, which lays out every page."
+    },
+    {
+      "file": "rnei/twocolumn.lua",
+      "line": 80,
+      "description": "### Build creates, Layout positions\n\nBefore, every position was written twice: once when building and once again in `layoutPage`. Now `New` only creates components and `Layout(w, h)` places them all, so the first layout and every resize run the same code."
+    },
+    {
+      "file": "rnei/listpage.lua",
+      "line": 205,
+      "description": "### Grid state is a page number\n\n`scrollRow` was always a multiple of `ROWS`, so the state is now just `page`. When the grid's size changes, the first visible item is kept in view with `floor(firstShown / pageSize)`, which is the same result as the old two-step conversion."
+    },
+    {
+      "file": "rnei/variants.lua",
+      "line": 142,
+      "description": "### Variant filter: named rules\n\nThe rules are now small functions (`ownReason`, `copyReason`, `groupReason`), and the four copy-pasted hide blocks became `hide` / `hideAsBase`. Each item's `obj` is passed in from the scan rather than fetched again with `FromID` up to five times."
+    },
+    {
+      "file": "rnei/catalog.lua",
+      "line": 131,
+      "description": "### Scan step reports, the page reacts\n\n`Catalog.Step()` returns the index of the first new item. `main.lua` passes it to `ListPage.OnItemsAdded`, or to `OnScanFinished` (which refilters once) when the scan is complete. This removes the old double render at the end of the scan."
+    }
+  ]
+}
