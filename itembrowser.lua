@@ -11,6 +11,55 @@
 
 local Browser = {}
 local RecipeDB = require("recipedb")
+-- PrettyUI (plugin.json requiredDependencies) is loaded first and exposed as
+-- the global `prettyui`. Docs: https://prettyui.j3.gg/ (installed: 1.3.3)
+local PUI = prettyui
+if PUI == nil then
+    print("[RNEI] PrettyUI is not loaded - install / enable the PrettyUI plugin (required dependency)")
+end
+
+-- Components created through PrettyUI belong to PrettyUI, so the game does
+-- NOT remove them when RNEI unloads: a reload left the old window alive (with
+-- handlers into our unloaded code -> hang) and the new one collided with it.
+-- Every PrettyUI object we create is registered here; PluginShutdown destroys
+-- them, and startup destroys anything a previous run left behind. The list
+-- lives in PrettyUI's table, which outlives our reload.
+-- Components inside the PrettyUI window are created THROUGH PrettyUI too, so
+-- the whole window tree has one owner. Mixed ownership (our raw components
+-- inside a PrettyUI window) hung the game on reload: the game's cleanup of
+-- RNEI's components and PrettyUI's Destroy of the window collided.
+local function newComp(ctor, parent)
+    if PUI and PUI.NewComponent then return PUI.NewComponent(ctor, parent) end
+    return ctor.new(parent)
+end
+
+-- breadcrumbs for reload problems (read with tools/read_errlog.py)
+local function loadCrumb(step)
+    pcall(function() PersistentDB:SetString("RNEI_crumb_load", step) end)
+end
+loadCrumb("module loading")
+
+local function puiOwned()
+    if PUI == nil then return {} end
+    PUI._rneiOwned = PUI._rneiOwned or {}
+    return PUI._rneiOwned
+end
+local function puiTrack(obj, name)
+    puiOwned()[name] = obj
+    return obj
+end
+local function puiDestroyAll(why)
+    local owned = puiOwned()
+    for name, obj in pairs(owned) do
+        loadCrumb(why .. ": destroying " .. name)
+        local ok, err = pcall(function() obj:Destroy() end)
+        loadCrumb(why .. ": destroyed " .. name)
+        if not ok then print("[RNEI] " .. why .. ": destroying " .. name .. " failed: " .. tostring(err)) end
+        owned[name] = nil
+    end
+end
+puiDestroyAll("leftover from previous run")
+loadCrumb("module loaded, leftovers cleared")
 local SourceDB = require("sourcedb")
 
 -- Debug switches: turn parts off to find what makes reloading (prl) crash.
@@ -51,7 +100,11 @@ local GRID_W  = COLS * TILE_W + (COLS - 1) * GAP
 local GRID_H  = ROWS * TILE_H + (ROWS - 1) * GAP
 local WIN_W   = PAD + GRID_W + PAD    -- default size
 local WIN_H   = GRID_Y + GRID_H + 32
-local MIN_W, MIN_H = 400, 380
+local MIN_W, MIN_H = 400, 380         -- outer window size limits
+-- PrettyUI window frame: 8 px borders, 32 px title bar. Our layout code uses
+-- winW = content width and winH = content height + VIEW_Y (the pages used to
+-- sit VIEW_Y below our own title bar, and their maths still assumes that).
+local FRAME_W, FRAME_H = 16, 40
 local winW, winH = WIN_W, WIN_H      -- current size (resizable)
 local CHAR_W  = 7.3                  -- approx. px per character of FONT
 
@@ -72,9 +125,39 @@ local ui_       = {}   -- top-level components
 ---------------------------------------------------------------------------
 -- Helpers
 ---------------------------------------------------------------------------
+-- Error log: every error caught below is also saved (with a stack trace) in
+-- PersistentDB under RNEI_errlog, which lives in the SQLite file
+-- plugins/PluginData.db - readable from outside the game, so long error
+-- floods don't need screenshots. Repeats are counted, not re-printed.
+local errSeen, errOrder = {}, {}
+local function traceback(err)
+    local ok, tb = pcall(function() return debug.traceback(tostring(err), 2) end)
+    return ok and tb or tostring(err)
+end
+local function logError(where, msg)
+    local key = where .. ": " .. msg
+    local e = errSeen[key]
+    if e then
+        e.count = e.count + 1
+        if e.count % 500 ~= 0 then return end   -- refresh the saved count now and then
+    else
+        e = { text = key, count = 1 }
+        errSeen[key] = e
+        errOrder[#errOrder + 1] = e
+        print("[RNEI] " .. where .. ": " .. (msg:match("^[^\n]*") or msg))
+    end
+    local parts = {}
+    for i = 1, math.min(#errOrder, 40) do
+        local x = errOrder[i]
+        parts[#parts + 1] = formatStr("=== x{} {}", x.count, x.text:sub(1, 3000))
+    end
+    pcall(function() PersistentDB:SetString("RNEI_errlog", table.concat(parts, "\n")) end)
+end
+pcall(function() PersistentDB:SetString("RNEI_errlog", "") end)   -- fresh log each start
+
 local function safe(fn, ...)
-    local ok, err = pcall(fn, ...)
-    if not ok then print("[RNEI] " .. tostring(err)) end
+    local ok, err = xpcall(fn, traceback, ...)
+    if not ok then logError("error", tostring(err)) end
     return ok
 end
 
@@ -339,7 +422,12 @@ end
 
 -- Component hook subscription, switchable via FEATURES.uiHooks.
 local function hook(c, hookId, fn)
-    if FEATURES.uiHooks then c:Subscribe(hookId, fn) end
+    if not FEATURES.uiHooks then return end
+    c:Subscribe(hookId, function(...)
+        local res = table.pack(xpcall(fn, traceback, ...))
+        if not res[1] then logError("ui hook", tostring(res[2])); return end
+        return table.unpack(res, 2, res.n)
+    end)
 end
 
 -- Tiles stretch to fill the grid width (tileW, see layoutList).
@@ -357,23 +445,23 @@ end
 
 local function buildTile(parent, index)
     local tile = {}
-    tile.layer = ui.Layer.new(parent)
+    tile.layer = newComp(ui.Layer, parent)
     tile.layer:SetSize(TILE_W, TILE_H)
 
-    tile.bg = ui.Rectangle.new(tile.layer)
+    tile.bg = newComp(ui.Rectangle, tile.layer)
     tile.bg:SetPos(0, 0)
     tile.bg:SetSize(0, 0, 1.0, 1.0)
     tile.bg.colour = Vector4.new(0.0, 0.0, 0.0, 0.35)
     tile.bg.fill = true
 
-    tile.icon = ui.Sprite.new(tile.layer)
+    tile.icon = newComp(ui.Sprite, tile.layer)
     tile.icon:SetPos(math.floor((TILE_W - ICON_W) / 2), 8)
     tile.icon:SetSize(ICON_W, ICON_H)
     pcall(function()
         tile.icon.associatedObjectQuantityMode = ui.ObjectQuantityDisplayMode.NEVER
     end)
 
-    tile.name = ui.Text.new(tile.layer)
+    tile.name = newComp(ui.Text, tile.layer)
     tile.name.font = TILE_FONT
     tile.name:SetPos(3, ICON_H + 10)   -- width tileW - 6: centred in the tile
     tile.name:SetSize(TILE_W - 6, TILE_H - ICON_H - 12)
@@ -466,13 +554,12 @@ local function setHandleFullscreen(h)
 end
 
 function Browser.Show()
-    if ui_.win then pcall(function() ui_.win.hidden = false end) end
-    syncHandle()
+    if ui_.pwin then pcall(function() ui_.pwin:Show() end) end
 end
 
 function Browser.Hide()
-    if ui_.win then pcall(function() ui_.win.hidden = true end) end
-    syncHandle()
+    -- Close() hides it (destroyOnClose is off) - same as the title bar X
+    if ui_.pwin then pcall(function() ui_.pwin:Close() end) end
 end
 
 function Browser.Toggle()
@@ -520,10 +607,14 @@ local function stopDrag(source)
 end
 
 local function onDrawFrame()
-    if not drag then
-        syncHandle()   -- follow the window if it moved/showed/hid by other means
-        return
+    if ui_.resizeSettle then
+        ui_.resizeSettle = ui_.resizeSettle - 1
+        if ui_.resizeSettle <= 0 then
+            ui_.resizeSettle = nil
+            if Browser.ResizeDone then Browser.ResizeDone() end
+        end
     end
+    if not drag then return end
     drag.frames = drag.frames + 1
     local mx, my = mousePos()
     if not mx then return end
@@ -602,7 +693,7 @@ local BOLD_FONT = (function()
 end)()
 
 local function newText(parent, x, y, w, h, content, font)
-    local t = ui.Text.new(parent)
+    local t = newComp(ui.Text, parent)
     t.font = font or FONT
     t:SetPos(x, y)
     t:SetSize(w, h)
@@ -611,7 +702,7 @@ local function newText(parent, x, y, w, h, content, font)
 end
 
 local function newRect(parent, x, y, w, h, colour)
-    local r = ui.Rectangle.new(parent)
+    local r = newComp(ui.Rectangle, parent)
     r:SetPos(x, y)
     r:SetSize(w, h)
     r.colour = colour
@@ -980,7 +1071,7 @@ local ROW_LABEL_W = 72
 
 local function newRowList(parent, x, y, w, h, onClick)
     local L = { rows = {}, data = {}, offset = 0, w = w }
-    L.layer = ui.Layer.new(parent)
+    L.layer = newComp(ui.Layer, parent)
     L.layer:SetPos(x, y)
     L.layer:SetSize(w, h)
     block(L.layer)
@@ -996,19 +1087,19 @@ local function newRowList(parent, x, y, w, h, onClick)
 
     for i = 1, MAX_LIST_ROWS do
         local row = {}
-        row.layer = ui.Layer.new(L.layer)
+        row.layer = newComp(ui.Layer, L.layer)
         row.layer:SetPos(0, (i - 1) * ROW_H)
         row.layer:SetSize(w, ROW_H - 2)
         block(row.layer)
         row.bg = newRect(row.layer, 0, 0, w, ROW_H - 2, Vector4.new(0, 0, 0, 0.25))
 
-        row.obj = ui.Sprite.new(row.layer)
+        row.obj = newComp(ui.Sprite, row.layer)
         row.obj:SetPos(2, 1)
         row.obj:SetSize(ROW_ICON, ROW_ICON)
         pcall(function() row.obj.associatedObjectQuantityMode = ui.ObjectQuantityDisplayMode.NEVER end)
         block(row.obj)
 
-        row.map = ui.Sprite.new(row.layer)
+        row.map = newComp(ui.Sprite, row.layer)
         row.map:SetPos(2, 1)
         row.map:SetSize(ROW_ICON, ROW_ICON)
         block(row.map)
@@ -1320,19 +1411,15 @@ function Browser.DebugItem(item)
 end
 
 local function newBackButton(view)
-    local back = ui.Button.new(view)
-    back.stylesheetID = id.StyleSheet.BUTTON_DEFAULT
-    back:SetPos(PAD, 32 - VIEW_Y)
-    back:SetSize(80, 28)
-    back.label = "Back"   -- no '<': it starts a text markup tag and hid the label
-    hook(back, ui.Hook.ONBUTTONPRESSED, function() Browser.Back() end)
-    return block(back)
+    -- PrettyUI's native BACK arrow sprite button
+    return PUI.SpriteButton.new(view, "BACK", function() Browser.Back() end,
+        { x = PAD, y = 32 - VIEW_Y + 2, size = 24 })
 end
 
 local function newPageLayer(win)
-    local view = ui.Layer.new(win)
-    view:SetPos(0, VIEW_Y)
-    view:SetSize(0, -VIEW_Y, 1.0, 1.0)
+    local view = newComp(ui.Layer, win)
+    view:SetPos(0, 0)
+    view:SetSize(0, 0, 1.0, 1.0)
     view.hidden = true
     return block(view)
 end
@@ -1356,7 +1443,7 @@ end
 
 local function buildHeader(view, g, d)
     newRect(view, PAD, g.top, DETAIL_ICON_W, DETAIL_ICON_H, Vector4.new(0, 0, 0, 0.35))
-    d.icon = ui.Sprite.new(view)
+    d.icon = newComp(ui.Sprite, view)
     d.icon:SetPos(PAD + 4, g.top + 4)
     d.icon:SetSize(DETAIL_ICON_W - 8, DETAIL_ICON_H - 8)
     pcall(function() d.icon.associatedObjectQuantityMode = ui.ObjectQuantityDisplayMode.NEVER end)
@@ -1407,16 +1494,10 @@ local function buildDetailView(win)
     local d, g = {}, columns()
     d.view = newPageLayer(win)
     newBackButton(d.view)
-    local dbg = ui.Button.new(d.view)
-    dbg.stylesheetID = id.StyleSheet.BUTTON_DEFAULT
-    dbg:SetPos(PAD + 88, 32 - VIEW_Y)
-    dbg:SetSize(80, 28)
-    dbg.label = "Debug"
-    hook(dbg, ui.Hook.ONBUTTONPRESSED, function()
+    PUI.SimpleButton.new(d.view, "Debug", function()
         if page and page.kind == "detail" then safe(Browser.DebugItem, page.item) end
         safe(Browser.IconDiagnostics)
-    end)
-    block(dbg)
+    end, { x = PAD + 34, y = 32 - VIEW_Y, height = 28 })
     buildHeader(d.view, g, d)
     d.examine = newText(d.view, g.textX, g.top + 22, g.textW, 22)
     local third = math.floor(g.textW / 3)
@@ -1610,7 +1691,7 @@ end
 ---------------------------------------------------------------------------
 local CLOSE_W = 26
 local CLEAR_W = 60
-local PAGER_W = 16   -- page strip on the right of the grid
+local PAGER_W = 20   -- page strip on the right of the grid
 
 local function layoutList()
     local gridW = winW - 2 * PAD - PAGER_W - 6
@@ -1621,7 +1702,7 @@ local function layoutList()
     for i, tile in ipairs(tiles) do
         if i <= COLS * ROWS then placeTile(tile, i) end
     end
-    ui_.search:SetSize(winW - 2 * PAD - CLEAR_W - 4, 30)
+    ui_.search.root:SetSize(winW - 2 * PAD - CLEAR_W - 4, 30)
     ui_.hint:SetSize(winW - 2 * PAD, 30)
     ui_.hint:SetPos(PAD, GRID_Y - VIEW_Y + math.floor((winH - GRID_Y - 32) / 2) - 30)
     ui_.status:SetPos(PAD, winH - VIEW_Y - 30)
@@ -1633,11 +1714,6 @@ local function layoutList()
     render()
 end
 
-local function layoutTitle()
-    ui_.barW = winW - CLOSE_W - 4
-    ui_.bar:SetSize(ui_.barW, TITLE_H)
-    ui_.title:SetSize(winW - 2 * PAD - CLOSE_W, 22)
-end
 
 -- re-open the current page so text is re-truncated for the new width
 function Browser.Refresh()
@@ -1649,147 +1725,115 @@ function Browser.Refresh()
     end
 end
 
-function Browser.SetSize(w, h)
-    winW, winH = w, h
+-- Re-layout for the PrettyUI window's current size (called after every
+-- window:SetSize, including while the user drags a resize edge)
+function Browser.ApplyWindowSize()
+    local pw = ui_.pwin
+    if not pw or not pw.root then return end
+    local ow, oh = pw.root.width, pw.root.height
+    winW, winH = ow - FRAME_W, oh - FRAME_H + VIEW_Y
     local g = columns()
     LINE_CHARS = math.max(10, math.floor((g.colW - ROW_ICON - 10) / CHAR_W))
     safe(function()
-        ui_.win:SetSize(winW, winH)
-        layoutTitle()
         layoutList()
         layoutPage(ui_.detail)
         layoutPage(ui_.recipe)
     end)
-    syncHandle()
+    -- save + rebuild the open page once the size stops changing
+    if ui_.built then ui_.resizeSettle = 15 end
+end
+
+-- outer window size
+function Browser.SetSize(w, h)
+    if ui_.pwin then ui_.pwin:SetSize(w, h) end
 end
 
 function Browser.ResizeDone()
     safe(Browser.Refresh)
-    dbSet("RNEI_win_w", tostring(winW))
-    dbSet("RNEI_win_h", tostring(winH))
+    if ui_.pwin and ui_.pwin.root then
+        dbSet("RNEI_win_w", tostring(ui_.pwin.root.width))
+        dbSet("RNEI_win_h", tostring(ui_.pwin.root.height))
+    end
 end
 
 local function buildWindow()
+    -- screen-level layer for our own floating button / drag capture layers
     local root = ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__PLUGIN_BUILD_LAYER_TOP)
     ui_.root = root
 
-    local win = ui.GroupBox.new(root)
-    win.stylesheetID = id.StyleSheet.DEFAULT
-    win:SetHeaderLayout(0, 0, 0, 0, 0)
-    winW = math.max(MIN_W, tonumber(dbGet("RNEI_win_w") or "") or WIN_W)
-    winH = math.max(MIN_H, tonumber(dbGet("RNEI_win_h") or "") or WIN_H)
-    win:SetSize(winW, winH)
-    win:SetPos(-math.floor(winW / 2), -math.floor(winH / 2), 0.5, 0.5)   -- centred on screen
-    hook(win, ui.Hook.ONSCROLLWHEEL, onScrollWheel)
-    ui_.win = win
-    block(win)
-
-    -- title bar: drag handle + close button
-    local CLOSE_RIGHT_GAP = 6   -- increase if the X is still cut off
-    local bar = ui.Layer.new(win)
-    bar:SetPos(0, 0)
-    bar:SetSize(winW - CLOSE_W - 4, TITLE_H)
-    block(bar)
-    ui_.bar = bar
-
-    local barBg = ui.Rectangle.new(bar)
-    barBg:SetPos(0, 0)
-    barBg:SetSize(0, 0, 1.0, 1.0)
-    barBg.colour = Vector4.new(1.0, 1.0, 1.0, 0.06)
-    barBg.fill = true
-    block(barBg)
-
-    local title = ui.Text.new(bar)
-    title.font = FONT
-    title:SetPos(PAD, 4)
-    title:SetSize(winW - 2 * PAD - CLOSE_W, 22)
-    title.content = "RNEI - Item search"
-    block(title)
-    ui_.title = title
-
-    ui_.barW = winW - CLOSE_W - 4
-
-    -- drag handle: transparent layer on the game screen, kept over the title
-    -- bar (see syncHandle). Created after the window so it's in front of it.
-    local handle = ui.Layer.new(root)
-    handle:SetPos(0, 0)
-    handle:SetSize(ui_.barW, TITLE_H)
-    block(handle)
-    ui_.handle = handle
-    hook(handle, ui.Hook.ONCLICK, function() startDrag("mouse down", "move") end)
-    hook(handle, ui.Hook.ONRELEASE, function() stopDrag("mouse up") end)
-    hook(handle, ui.Hook.ONDRAGCOMPLETE, function() stopDrag("drag complete") end)
-    hook(handle, ui.Hook.ONSCROLLWHEEL, onScrollWheel)
-
-    -- resize grip: a small mark in the window's bottom-right corner, with a
-    -- screen-level handle over it (same trick as the title bar handle)
-    local gripMark = ui.Rectangle.new(win)
-    gripMark:SetPos(-14, -14, 1.0, 1.0)
-    gripMark:SetSize(12, 12)
-    gripMark.colour = Vector4.new(1.0, 1.0, 1.0, 0.35)
-    gripMark.fill = true
-    block(gripMark)
-
-    local grip = ui.Layer.new(root)
-    grip:SetSize(GRIP, GRIP)
-    block(grip)
-    ui_.grip = grip
-    hook(grip, ui.Hook.ONCLICK, function() startDrag("grip down", "resize") end)
-    hook(grip, ui.Hook.ONRELEASE, function() stopDrag("grip up") end)
-    hook(grip, ui.Hook.ONDRAGCOMPLETE, function() stopDrag("grip drag complete") end)
-
-    local close = ui.Button.new(win)
-    close.stylesheetID = id.StyleSheet.BUTTON_DEFAULT
-    -- anchored to the right edge of the box's content area (the GroupBox has
-    -- an inner margin, so WIN_W-based positions got clipped on the right)
-    close:SetPos(-(CLOSE_W + CLOSE_RIGHT_GAP), 2, 1.0, 0.0)
-    close:SetSize(CLOSE_W, TITLE_H - 4)
-    close.label = "X"
-    hook(close, ui.Hook.ONBUTTONPRESSED, function() stopDrag("close"); Browser.Hide() end)
-    block(close)
+    -- The window frame (title bar, close X, dragging, edge/corner resizing) is
+    -- a PrettyUI Window. Our pages are raw children of its content area,
+    -- which PrettyUI supports ("content hosts stay in category 0 for raw
+    -- native children"). Scrolling is off: the grid pages itself.
+    local gameArea = ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__GAME_AREA)
+    local outerW = math.max(MIN_W, tonumber(dbGet("RNEI_win_w") or "") or (WIN_W + FRAME_W))
+    local outerH = math.max(MIN_H, tonumber(dbGet("RNEI_win_h") or "") or (WIN_H - VIEW_Y + FRAME_H))
+    local savedX = tonumber(dbGet("RNEI_win_x") or "")
+    local savedY = tonumber(dbGet("RNEI_win_y") or "")
+    local pw = PUI.Window.new(gameArea, {
+        categoryID = "auto",
+        title = "RNEI - Item search",
+        width = outerW, height = outerH,
+        x = savedX or -math.floor(outerW / 2),
+        y = savedY or -math.floor(outerH / 2),
+        xAnchor = savedX and 0 or 0.5,
+        yAnchor = savedY and 0 or 0.5,
+        resizable = true,
+        minWidth = MIN_W, minHeight = MIN_H,
+        scrollable = false,
+        -- off: it subscribes a VarTransmit watcher that keeps pointing at
+        -- this window after a reload (we can't safely clean up in shutdown)
+        respectInterfaceLock = false,
+        onPositionChange = function(_, x, y)
+            dbSet("RNEI_win_x", tostring(math.floor(x)))
+            dbSet("RNEI_win_y", tostring(math.floor(y)))
+        end,
+    })
+    ui_.pwin = puiTrack(pw, "window")
+    ui_.win = pw.root
+    -- PrettyUI has no resize callback, but its resize handles (and our own
+    -- Browser.SetSize) go through window:SetSize, so wrap it on this instance
+    local baseSetSize = PUI.Window.SetSize
+    function pw.SetSize(self, w, h)
+        baseSetSize(self, w, h)
+        Browser.ApplyWindowSize()
+    end
+    local win = pw.content
 
     -- the two pages: item list and item details, swapped by Browser.ShowList /
     -- Browser.OpenDetails. Both cover the whole window, so child coordinates
     -- are the same as if they were placed on the window directly.
-    local listView = ui.Layer.new(win)
-    listView:SetPos(0, VIEW_Y)
-    listView:SetSize(0, -VIEW_Y, 1.0, 1.0)
+    local listView = newComp(ui.Layer, win)
+    listView:SetPos(0, 0)
+    listView:SetSize(0, 0, 1.0, 1.0)
     block(listView)
     ui_.listView = listView
     ui_.view = "list"
     hook(listView, ui.Hook.ONSCROLLWHEEL, onScrollWheel)
 
-    local search = ui.InputField.new(listView)
-    search.stylesheetID = id.StyleSheet.INPUT_DEFAULT
-    search:SetPos(PAD, 32 - VIEW_Y)
-    search:SetSize(winW - 2 * PAD, 30)
-    search:Setup(ui.TextContentVisibilityMode.VISIBLE, ui.InputFieldFilterMode.NONE, 50)
-    search.emptyText = "Search items..."
-    hook(search, ui.Hook.ONCONTENTCHANGED, function(_, _, newContents)
-        local q = (newContents or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    local function setQuery(text)
+        local q = (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
         if q ~= query then
             query = q
             refilter()
         end
-    end)
+    end
+    local search = PUI.TextField.new(listView, {
+        x = PAD, y = 32 - VIEW_Y, width = winW - 2 * PAD - CLEAR_W - 4, height = 30,
+        placeholder = "Search items...",
+        maxLength = 50,
+        onChange = function(_, _, text) setQuery(text) end,
+    })
     ui_.search = search
-    block(search)
 
     -- clear button at the end of the search bar (anchored to the right edge)
-    local clear = ui.Button.new(listView)
-    clear.stylesheetID = id.StyleSheet.BUTTON_DEFAULT
-    clear:SetPos(-(PAD + CLEAR_W), 32 - VIEW_Y, 1.0, 0.0)
-    clear:SetSize(CLEAR_W, 30)
-    clear.label = "Clear"
-    hook(clear, ui.Hook.ONBUTTONPRESSED, function()
-        pcall(function() search.content = "" end)
-        query = ""
-        refilter()
-    end)
-    block(clear)
+    PUI.SimpleButton.new(listView, "Clear", function()
+        search:SetText("", false)
+        setQuery("")
+    end, { x = -(PAD + CLEAR_W), xAnchor = 1.0, y = 32 - VIEW_Y, width = CLEAR_W, height = 30 })
 
     -- shown instead of the grid while the search bar is empty
-    local hint = ui.Text.new(listView)
+    local hint = newComp(ui.Text, listView)
     hint.font = FONT
     hint.content = col(COL_DIM, "Start typing to search items")
     centreText(hint)
@@ -1801,23 +1845,18 @@ local function buildWindow()
     -- With more pages than fit, the dots show a window around the current
     -- page and the end dots shrink to hint there's more.
     local pager = { dots = {} }
-    local MAX_DOTS, DOT_STEP, ARROW_H = 40, 12, 16
-    pager.up = ui.Button.new(listView)
-    pager.up.stylesheetID = id.StyleSheet.BUTTON_DEFAULT
-    pager.up.label = "^"
-    hook(pager.up, ui.Hook.ONBUTTONPRESSED, function() scrollBy(-1) end)
-    block(pager.up)
-    pager.down = ui.Button.new(listView)
-    pager.down.stylesheetID = id.StyleSheet.BUTTON_DEFAULT
-    pager.down.label = "v"
-    hook(pager.down, ui.Hook.ONBUTTONPRESSED, function() scrollBy(1) end)
-    block(pager.down)
+    local MAX_DOTS, DOT_STEP, ARROW_H = 40, 12, PAGER_W
+    -- PrettyUI's native arrow sprite buttons; .root is the native component
+    pager.up = PUI.SpriteButton.new(listView, "ARROW_UP", function() scrollBy(-1) end,
+        { size = PAGER_W }).root
+    pager.down = PUI.SpriteButton.new(listView, "ARROW_DOWN", function() scrollBy(1) end,
+        { size = PAGER_W }).root
     hook(pager.up, ui.Hook.ONSCROLLWHEEL, onScrollWheel)
     hook(pager.down, ui.Hook.ONSCROLLWHEEL, onScrollWheel)
     for i = 1, MAX_DOTS do
         -- the click area is a Layer the full strip width and one dot step
         -- tall (rectangles didn't receive clicks); the dot is drawn inside
-        local hit = block(ui.Layer.new(listView))
+        local hit = block(newComp(ui.Layer, listView))
         hit:SetSize(PAGER_W, DOT_STEP)
         hit.hidden = true
         local d = newRect(hit, 0, 0, 6, 6, Vector4.new(1, 1, 1, 0.3))
@@ -1880,7 +1919,7 @@ local function buildWindow()
     end
 
 
-    local status = ui.Text.new(listView)
+    local status = newComp(ui.Text, listView)
     status.font = FONT
     status:SetPos(PAD, GRID_Y + GRID_H + 6 - VIEW_Y)
     status:SetSize(winW - 2 * PAD, 22)
@@ -1890,7 +1929,7 @@ local function buildWindow()
 
     buildDetailView(win)
     buildRecipeView(win)
-    Browser.SetSize(winW, winH)   -- initial layout for the (possibly saved) size
+    Browser.ApplyWindowSize()   -- initial layout for the (possibly saved) size
 
 end
 
@@ -2204,7 +2243,7 @@ function Browser.SearchFor(text)
     if not ui_.win then return end
     Browser.Show()
     Browser.ShowList()
-    pcall(function() ui_.search.content = text end)
+    pcall(function() ui_.search:SetText(text or "", false) end)
     query = (text or ""):lower()
     refilter()
 end
@@ -2314,36 +2353,38 @@ local function onContentLayerReady(e)
         return
     end
 
-    local info = ui.Text.new(layer)
-    info.font = FONT
-    info:SetPos(8, 8)
-    info:SetSize(-16, 22, 1.0, 0.0)
-    info.content = "RNEI - item search"
-
-    local open = ui.Button.new(layer)
-    open.stylesheetID = id.StyleSheet.BUTTON_DEFAULT
-    open:SetPos(8, 36)
-    open:SetSize(160, 30)
-    open.label = "Open RNEI"
-    open:Subscribe(ui.Hook.ONBUTTONPRESSED, function()
-        Browser.ShowList()
-        Browser.Show()
-    end)
-
+    -- PrettyUI view filling the plugins window panel; controls flow top-down
     local ok, err = pcall(function()
-        local check = ui.Check.new(layer)
-        check.stylesheetID = id.StyleSheet.CHECKBOX_DEFAULT
-        check:SetPos(8, 76)
-        check:SetSize(-16, 26, 1.0, 0.0)
-        check.label = "Show floating RNEI button"
-        check.value = floatingOn()
-        check:Subscribe(ui.Hook.ONBUTTONPRESSED, function(c, ticked)
-            local on = ticked
-            if type(on) ~= "boolean" then on = c and c.value end
-            Browser.SetFloating(on == true)
+        if ui_.ribbonView then pcall(function() ui_.ribbonView:Destroy() end) end
+        local view = PUI.SimpleView.new(layer, {
+            categoryID = "auto", x = 8, y = 8, width = -16, height = -16,
+            widthAnchor = 1, heightAnchor = 1, scrollable = false,
+        })
+        ui_.ribbonView = puiTrack(view, "ribbon view")
+        view:AddTitle("RNEI - item search")
+        view:AddFancyButton("Open RNEI", function()
+            Browser.ShowList()
+            Browser.Show()
+        end, { variant = "positive" })
+        local check = view:AddCheckboxButton({
+            { text = "Show floating RNEI button", value = "float", selected = floatingOn() },
+        }, {
+            width = view.contentWidth,   -- panel width, not the text's
+            onChange = function(_, _, _, selected) Browser.SetFloating(selected == true) end,
+        })
+        -- PrettyUI 1.3.3 fixes checkbox labels to one 22 px line (maxLines is
+        -- a 1.4.0 option), so let this label wrap onto two lines by hand
+        pcall(function()
+            local H = 40
+            local item = check.items[1]
+            check.root:SetSize(view.contentWidth, H)
+            item.row:SetSize(0, H, 1.0)
+            item.label.maxLines = 2
+            item.label:SetSize(-22, H, 1.0)
+            item.box:SetPos(0, math.floor((H - 14) / 2))
         end)
     end)
-    if not ok then print("[RNEI] plugins window checkbox failed: " .. tostring(err)) end
+    if not ok then print("[RNEI] plugins window panel failed: " .. tostring(err)) end
 end
 
 ---------------------------------------------------------------------------
@@ -2363,7 +2404,9 @@ local function crumb(key, step) dbSet(key, step) end
 local function live(fn)
     return function(...)
         if not alive then return end
-        return fn(...)
+        local res = table.pack(xpcall(fn, traceback, ...))
+        if not res[1] then logError("handler", tostring(res[2])); return end
+        return table.unpack(res, 2, res.n)
     end
 end
 
@@ -2391,7 +2434,14 @@ function Browser.Start()
     end
 
     crumb(CRUMB_START, "build window")
-    buildWindow()
+    if not safe(buildWindow) then
+        print("[RNEI] building the window failed - see RNEI_errlog; stopping here")
+        return
+    end
+    ui_.built = true
+    -- start closed: it only opens when asked (Alt+R, plugins window, floating
+    -- button, right-click "Search on RNEI")
+    Browser.Hide()
     crumb(CRUMB_START, "first render")
     render()
     if floatingOn() then safe(Browser.SetFloating, true) end
@@ -2443,6 +2493,9 @@ function PluginShutdown()
     alive = false
     drag = nil
     scan.done = true
+    -- PrettyUI-owned components outlive us unless destroyed (see puiOwned)
+    crumb(CRUMB_SHUTDOWN, "destroying PrettyUI objects")
+    puiDestroyAll("shutdown")
     crumb(CRUMB_SHUTDOWN, "done (crash is after our shutdown code)")
 end
 

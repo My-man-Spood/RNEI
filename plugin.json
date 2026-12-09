@@ -2,5 +2,9 @@
   "name": "RNEI",
   "version": "0.0.1",
   "contactEmailAddress": "ownedstuff@hotmail.fr",
-  "hasRibbonIcon": true
+  "hasRibbonIcon": true,
+  "requiredDependencies": {
+    "prettyui": 6398181
+  },
+  "optionalDependencies": {}
 }
