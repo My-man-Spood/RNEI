@@ -18,6 +18,7 @@ Data licence: RuneScape Wiki content, CC BY-NC-SA 3.0.
 """
 import json
 import os
+import re
 import urllib.request
 
 from wiki import (CACHE_DIR, ROOT, clean, download_bucket, lua_header, lua_val, num,
@@ -41,10 +42,31 @@ def flag(row, field):
 # ---------------------------------------------------------------------------
 # Items
 # ---------------------------------------------------------------------------
+LINE_BREAK = re.compile(r"<br\s*/?>|\n", re.IGNORECASE)
+BULLET = re.compile(r"^(?:\*|&bull;|\u2022|-)+\s*")
+# rendered footnote markers ("[source needed]") and category links
+WIKI_NOISE = re.compile(r"<sup\b.*?</sup>|<ref\b.*?(?:</ref>|/>)|\[\[Category:[^\]]*\]\]",
+                        re.IGNORECASE | re.DOTALL)
+
+
+def examine_lines(text):
+    """Examines with several parts (one per situation or item state) come
+    as wiki bullets and <br> / newline breaks: one line each, joined with
+    "\n" for the plugin to show on separate lines."""
+    lines = []
+    for part in LINE_BREAK.split(WIKI_NOISE.sub("", str(text or ""))):
+        part = BULLET.sub("", part.replace("'''&bull;'''", "&bull;").strip())
+        part = clean(part)
+        part = BULLET.sub("", part)     # a bullet left after removing markup
+        if part:
+            lines.append(part)
+    return "\n".join(lines)
+
+
 def item_entry(row):
     """The wiki-only info of one infobox version, with short field names."""
     return {
-        "e": clean(row.get("examine")),            # examine text
+        "e": examine_lines(row.get("examine")),    # examine text, lines split by "\n"
         "no": flag(row, "noteable"),            # noteable
         "di": clean(row.get("disassembleable")),    # disassembly: true / false / restricted / N/A
         "w": num(row.get("weight")),                # weight in kg
@@ -75,7 +97,7 @@ def build_items():
 
     path = os.path.join(ROOT, "items.lua")
     header = lua_header("build_items.py", f"{len(by_id)} item ids", [
-        "[id] = { e=examine no=noteable di=disassembly w=weight b=bankable l=lendable",
+        "[id] = { e=examine (lines split by \\n) no=noteable di=disassembly w=weight b=bankable l=lendable",
         "         sb=stacks in bank k=kept on death }",
         "no / b / l / sb are only written when true; other fields missing = unknown",
     ])

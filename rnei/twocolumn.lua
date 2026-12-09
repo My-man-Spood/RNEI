@@ -31,14 +31,15 @@ local ICON_BG      = Vector4.new(0, 0, 0, 0.35)
 local DIVIDER      = Vector4.new(1, 1, 1, 0.25)
 local COLUMN_LINE  = Vector4.new(1, 1, 1, 0.15)
 
--- Positions and sizes for a content area of w x h.
-local function geometry(w, h)
+-- Positions and sizes for a content area of w x h, with headerRows rows
+-- under the title (text lines plus any page-specific rows).
+local function geometry(w, h, headerRows)
     local g = {}
     g.innerW    = w - 2 * PAD
     g.top       = Layout.BODY_TOP
     g.textX     = PAD + ICON_W + 12
     g.textW     = w - g.textX - PAD
-    g.dividerY  = g.top + ICON_H + 12
+    g.dividerY  = g.top + math.max(ICON_H, (headerRows + 1) * LINE_H) + 12
     g.colTop    = g.dividerY + 10
     g.colBottom = h - PAD - 24          -- room below for the credit line
     g.colW      = math.floor((g.innerW - COLUMN_GAP) / 2)
@@ -51,8 +52,10 @@ local function geometry(w, h)
 end
 
 -- headerLines: how many text lines under the title (page.lines[i]).
-function TwoColumn.New(parent, leftTitle, rightTitle, headerLines)
+-- extraRows: rows the page places itself below those lines (see RowY).
+function TwoColumn.New(parent, leftTitle, rightTitle, headerLines, extraRows)
     local page = setmetatable({}, TwoColumn)
+    page.headerRows = headerLines + (extraRows or 0)
     page.view = Widgets.NewFullLayer(parent)
     page.view.hidden = true
     -- PrettyUI's native back arrow; it never moves
@@ -78,7 +81,7 @@ function TwoColumn.New(parent, leftTitle, rightTitle, headerLines)
 end
 
 function TwoColumn:Layout(w, h)
-    local g = geometry(w, h)
+    local g = geometry(w, h, self.headerRows)
     self.geometry = g
 
     Widgets.Place(self.iconBox, PAD, g.top, ICON_W, ICON_H)
@@ -98,6 +101,16 @@ function TwoColumn:Layout(w, h)
     self.left:Place(PAD, g.listTop, g.colW, g.listH)
     self.right:Place(g.rightX, g.listTop, g.colW, g.listH)
     Widgets.Place(self.credit, PAD, g.colBottom + 2, g.innerW, LINE_H)
+end
+
+-- Changes how many header rows there are under the title (call Layout after).
+function TwoColumn:SetHeaderRows(rows)
+    self.headerRows = rows
+end
+
+-- Top of header row i (1 = the first line under the title), after Layout.
+function TwoColumn:RowY(i)
+    return self.geometry.top + i * LINE_H
 end
 
 return TwoColumn

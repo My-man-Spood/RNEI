@@ -30,6 +30,28 @@ function Text.IsBlank(s)
     return s == nil or s == ""
 end
 
+-- Word-wraps one line of plain text to lines of at most maxChars
+-- characters; a word longer than that is cut. Returns a list of lines.
+function Text.Wrap(s, maxChars)
+    local lines, line = {}, ""
+    for nextWord in s:gmatch("%S+") do
+        local word = nextWord
+        while #word > maxChars do      -- a very long "word" (urls, ids)
+            if line ~= "" then lines[#lines + 1], line = line, "" end
+            lines[#lines + 1], word = word:sub(1, maxChars), word:sub(maxChars + 1)
+        end
+        if line == "" then
+            line = word
+        elseif #line + 1 + #word <= maxChars then
+            line = line .. " " .. word
+        else
+            lines[#lines + 1], line = line, word
+        end
+    end
+    if line ~= "" or #lines == 0 then lines[#lines + 1] = line end
+    return lines
+end
+
 -- Cut to at most maxChars characters, ending in "..".
 function Text.Fit(s, maxChars)
     if #s <= maxChars then return s end

@@ -25,7 +25,7 @@ recipes.lua         generated data (tools/build_recipes.py)
 shops.lua, drops.lua  generated data (tools/build_sources.py)
 items.lua, prices.lua generated data (tools/build_items.py)
 objlist.lua         optional: paste the `pan Obj` console output here
-resources/          ribbon icon, skill icons, spell / process icons
+resources/          ribbon icon, skill icons, spell / process icons, property icons
 tools/              data builders, icon downloaders, checks
 ```
 
@@ -41,6 +41,7 @@ tools/              data builders, icon downloaders, checks
 | `listpage`, `pager` | Search bar, item grid, page strip |
 | `itempage`, `recipepage`, `twocolumn` | The two detail pages and their shared frame |
 | `rowlist`, `rows` | Scrollable row lists and the rows they show |
+| `properties` | Item page icon row: equipable, tradeable, disassembly, noteable, stackable, quest item |
 | `icons`, `requirements` | Row icons; level / quest text coloured for the player |
 | `widgets`, `text`, `fonts`, `layout` | UI, string, font and size helpers |
 | `floatbutton`, `ribbon`, `minimenu` | Floating button (shows scan progress), plugins-window panel, right-click entry |
@@ -60,4 +61,4 @@ tools/              data builders, icon downloaders, checks
 - Rebuild the data with `python tools/build_recipes.py`,
   `python tools/build_sources.py` and `python tools/build_items.py` (add `--refresh` to re-download; downloads
   are cached in `tools/cache/`). Icons: `tools/fetch_skill_icons.sh`,
-  `tools/fetch_process_icons.py`, `tools/make_ribbon_icon.py`.
+  `tools/fetch_process_icons.py`, `tools/fetch_property_icons.py` (needs Pillow), `tools/make_ribbon_icon.py`.
