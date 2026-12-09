@@ -38,7 +38,7 @@ local tiles = {}
 local cols, rows, tileW = DEFAULT_COLS, DEFAULT_ROWS, TILE_W
 
 local query = ""      -- lowercased, trimmed search text
-local results = {}    -- items matching the query, in catalogue order
+local results = {}    -- items matching the query: exact matches first, then catalogue order
 local page = 0        -- current grid page, 0-based
 
 local function gridWidth(columns) return columns * TILE_W + (columns - 1) * GAP end
@@ -116,11 +116,22 @@ local function onWheel(_, delta)
     goToPage(page + (delta > 0 and 1 or -1))
 end
 
+-- Whether the item's whole name (or its id) is the query.
+local function exactMatch(item)
+    return item.lname == query or tostring(item.id) == query
+end
+
+-- Exact matches come first, then the rest; each group keeps catalogue order.
 local function refilter(keepPage)
-    results = {}
+    local exact, partial = {}, {}
     for _, item in ipairs(Catalog.Items()) do
-        if matches(item) then results[#results + 1] = item end
+        if matches(item) then
+            local group = exactMatch(item) and exact or partial
+            group[#group + 1] = item
+        end
     end
+    results = exact
+    for _, item in ipairs(partial) do results[#results + 1] = item end
     page = keepPage and clampPage(page) or 0
     render()
 end
