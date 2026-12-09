@@ -45,7 +45,8 @@ end
 local function safeRead(obj, field)
     if obj == nil then return nil end
     local ok, value = pcall(function() return obj[field] end)
-    return ok and value or nil
+    if not ok then return nil end
+    return value   -- not "ok and value or nil": that turns false into nil
 end
 
 ---------------------------------------------------------------------------

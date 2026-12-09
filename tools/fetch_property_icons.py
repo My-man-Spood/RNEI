@@ -30,7 +30,7 @@ ICONS = {
     "tradeable":   "Grand_Exchange_map_icon.png",   # GE scales
     "disassemble": "Disassemble.png",               # Invention light bulb
     "noteable":    "Note.png",                      # bank note
-    "stackable":   "Coins_1000.png",                # stack of coins
+    "stackable":   "Woad_leaf_5.png",               # a stack of woad leaves
     # the menu's quest star, cut out of its wooden button frame
     "quest":       ("Quests_(ribbon_bar)_icon.png", (16, 15.5, 10.5)),
 }
