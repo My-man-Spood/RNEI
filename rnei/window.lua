@@ -9,6 +9,7 @@ local Nav = require("rnei/nav")
 local ListPage = require("rnei/listpage")
 local ItemPage = require("rnei/itempage")
 local RecipePage = require("rnei/recipepage")
+local SettingsPage = require("rnei/settingspage")
 
 local Window = {}
 
@@ -51,6 +52,7 @@ local function applySize()
         ListPage.Layout(w, h)
         ItemPage.Layout(w, h)
         RecipePage.Layout(w, h)
+        SettingsPage.Layout(w, h)
     end)
     if built then settleFrames = SETTLE_FRAMES end
 end
@@ -116,6 +118,7 @@ function Window.Build()
     ListPage.Build(window.content)
     ItemPage.Build(window.content)
     RecipePage.Build(window.content)
+    SettingsPage.Build(window.content)
     Nav.SetShowWindow(Window.Show)
     Nav.Home()
     applySize()

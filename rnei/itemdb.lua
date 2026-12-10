@@ -9,7 +9,8 @@ local ItemDB = {}
 
 ---------------------------------------------------------------------------
 -- Items: [id] = { e=examine no=noteable di=disassembly w=weight b=bankable
---                 l=lendable sb=stacks in bank k=kept on death }
+--                 l=lendable sb=stacks in bank ha=high alch la=low alch
+--                 k=kept on death }
 ---------------------------------------------------------------------------
 local items = LazyData.New("items", function(data)
     assert(type(data) == "table", "items.lua did not return a table")

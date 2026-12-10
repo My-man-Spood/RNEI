@@ -31,4 +31,8 @@ Settings.FILTER_VARIANTS = true
 -- "ppe RNEI httpAccess" in the console.
 Settings.PROBE = false
 
+-- Search the game's item params for an alchemy multiplier at startup
+-- (rnei/paramscan.lua); results are saved for tools/read_errlog.py.
+Settings.PARAM_SCAN = false
+
 return Settings

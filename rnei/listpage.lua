@@ -5,6 +5,7 @@
 -- and the undocumented scroll containers. The grid moves a whole page at a
 -- time (mouse wheel, pager arrows or dots).
 
+local Log = require("rnei/log")
 local Widgets = require("rnei/widgets")
 local Layout = require("rnei/layout")
 local Fonts = require("rnei/fonts")
@@ -12,6 +13,9 @@ local Text = require("rnei/text")
 local Pager = require("rnei/pager")
 local Catalog = require("rnei/catalog")
 local Nav = require("rnei/nav")
+local SearchFilters = require("rnei/searchfilters")
+local SettingsPage = require("rnei/settingspage")
+local Prefs = require("rnei/prefs")
 
 local ListPage = {}
 
@@ -23,6 +27,8 @@ local MAX_COLS, MAX_ROWS = 10, 8   -- tile pool size (largest grid)
 local DEFAULT_COLS, DEFAULT_ROWS = 5, 4
 local SEARCH_H = 30
 local CLEAR_W  = 60
+local GEAR     = 24                -- settings button, right of Clear
+local TOOLBAR_GAP = 4
 local PAGER_W  = 20
 local STATUS_H = 32                -- room under the grid for the status line
 local TILE_BG  = Vector4.new(0, 0, 0, 0.35)
@@ -55,8 +61,12 @@ local function clampPage(p) return math.max(0, math.min(p, pageCount() - 1)) end
 
 local function matches(item)
     if query == "" then return false end   -- empty search: the hint is shown instead
-    if item.lname:find(query, 1, true) then return true end
-    return tostring(item.id) == query      -- typing a number also matches the id
+    local found = item.lname:find(query, 1, true) or tostring(item.id) == query   -- a number also matches the id
+    if not found then return false end
+    -- an exact name (or id) always shows, even if a search filter hides it:
+    -- typing "games necklace (6)" means that item
+    if item.lname == query or tostring(item.id) == query then return true end
+    return not SearchFilters.Hides(item)
 end
 
 ---------------------------------------------------------------------------
@@ -193,7 +203,14 @@ local function buildSearchBar()
     prettyui.SimpleButton.new(view, "Clear", function()
         search:SetText("", false)
         setQuery("")
-    end, { x = -(PAD + CLEAR_W), xAnchor = 1.0, y = Layout.TOOLBAR_Y, width = CLEAR_W, height = SEARCH_H })
+    end, { x = -(PAD + GEAR + TOOLBAR_GAP + CLEAR_W), xAnchor = 1.0, y = Layout.TOOLBAR_Y, width = CLEAR_W, height = SEARCH_H })
+    -- PrettyUI has no title bar buttons, so the settings gear lives here.
+    -- No tooltip: PrettyUI refuses tooltips on a raw layer like this view.
+    local ok, err = pcall(prettyui.SpriteButton.new, view, "SETTINGS", SettingsPage.Open, {
+        x = -(PAD + GEAR), xAnchor = 1.0,
+        y = Layout.TOOLBAR_Y + math.floor((SEARCH_H - GEAR) / 2), size = GEAR,
+    })
+    if not ok then Log.Error("settings gear", tostring(err)) end
 end
 
 function ListPage.Build(parent)
@@ -213,6 +230,8 @@ function ListPage.Build(parent)
     status = Widgets.NewText(view)
 
     Nav.Register("list", { view = view })
+    -- a settings change (search filters) redoes the search
+    Prefs.OnChange(function() refilter(true) end)
 end
 
 function ListPage.Layout(w, h)
@@ -225,7 +244,7 @@ function ListPage.Layout(w, h)
     tileW = math.max(TILE_W, math.floor((gridW + GAP) / cols) - GAP)   -- tiles stretch to fill
     for i = 1, pageSize() do placeTile(tiles[i], i) end
 
-    search.root:SetSize(w - 2 * PAD - CLEAR_W - 4, SEARCH_H)
+    search.root:SetSize(w - 2 * PAD - CLEAR_W - GEAR - 3 * TOOLBAR_GAP, SEARCH_H)
     Widgets.Place(hint, PAD, Layout.BODY_TOP + math.floor(gridH / 2) - 30, w - 2 * PAD, 30)
     Widgets.Place(status, PAD, h - 30, w - 2 * PAD, Layout.LINE_H)
     pager:Layout(w - PAD - PAGER_W, Layout.BODY_TOP, gridHeight(rows))

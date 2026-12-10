@@ -13,6 +13,7 @@ Requires the **PrettyUI** plugin (`requiredDependencies` in `plugin.json`).
 - Right-click an item (backpack, bank, ground) → **Search on RNEI** opens that item's page; Back shows the search results for its name.
 - The plugins window's RNEI panel has an **Open RNEI** button and a
   **floating button** toggle.
+- The gear right of Clear opens the settings (search filters).
 - Click a tile for the item page; click a recipe row for the recipe page;
   click items in a recipe to follow them. The back arrow returns.
 
@@ -34,6 +35,8 @@ tools/              data builders, icon downloaders, checks
 | `settings` | Debug switch, feature switches, variant filter switch |
 | `store`, `log` | PersistentDB values, breadcrumbs, the saved error log |
 | `owned` | Ownership of PrettyUI components (destroyed on shutdown) |
+| `settingspage`, `prefs` | Settings page (title bar gear) and the options it saves |
+| `searchfilters` | Optional search filters, e.g. potion doses / jewellery charges without a recipe |
 | `catalog`, `variants` | Background item scan; hiding noted / lent / degraded copies |
 | `tasks`, `safe` | Time-budgeted background work (step functions); error-safe API reads |
 | `recipedb`, `sourcedb`, `itemdb`, `lazydata` | Lazy-loaded recipe, shop, drop, examine text and GE price lookups |

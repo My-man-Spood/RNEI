@@ -25,6 +25,7 @@ local FloatButton = require("rnei/floatbutton")
 local Ribbon = require("rnei/ribbon")
 local MiniMenu = require("rnei/minimenu")
 local Probe = require("rnei/probe")
+local ParamScan = require("rnei/paramscan")
 
 local FEATURES = Settings.FEATURES
 
@@ -117,6 +118,7 @@ local function start()
 
     step("start background work")
     if Settings.PROBE then Probe.Start() end   -- runs first, before the scan
+    if Settings.PARAM_SCAN then ParamScan.Start() end
     Catalog.Start()                    -- background tasks run in this order:
     Icons.LoadInBackground()           -- the item scan first, then map icons
     Requirements.LoadInBackground()    -- and quests for the recipe pages

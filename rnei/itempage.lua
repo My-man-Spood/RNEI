@@ -20,7 +20,7 @@ local Properties = require("rnei/properties")
 
 local ItemPage = {}
 
-local LOW_ALCH, HIGH_ALCH = 0.4, 0.6   -- share of the item's value
+local LOW_ALCH, HIGH_ALCH = 0.4, 0.6   -- usual share of the item's value (see alchValue)
 local MAX_EXAMINE_LINES = 8
 
 local page          -- TwoColumn page (no text lines of its own: see examineTexts)
@@ -57,16 +57,28 @@ local function gePrice(item, onGE)
     return price and Text.FormatGp(price) or "-"
 end
 
+-- The wiki's alch value (field "ha" / "la" of items.lua) when it has one:
+-- some items don't follow the usual rule (runes: value 17, high alch 3).
+-- Otherwise the rule: share of the value, rounded down, at least 1 gp
+-- (Wine of Zamorak, value 1, alchs for 1).
+local function alchValue(item, cost, share, field)
+    local info = ItemDB.Info(item.id)
+    if info and type(info[field]) == "number" then return info[field] end
+    if type(cost) ~= "number" or cost <= 0 then return nil end
+    return math.max(1, math.floor(cost * share))
+end
+
 local function showPrices(item, obj)
     local cost, onGE
     if obj then
         pcall(function() cost = obj.cost end)
         pcall(function() onGE = obj.isStockmarket end)
     end
-    local hasValue = type(cost) == "number" and cost > 0
+    local low = alchValue(item, cost, LOW_ALCH, "la")
+    local high = alchValue(item, cost, HIGH_ALCH, "ha")
     priceCells[1].content = Text.Label("GE", gePrice(item, onGE))
-    priceCells[2].content = Text.Label("Low alch", hasValue and Text.FormatGp(cost * LOW_ALCH) or "-")
-    priceCells[3].content = Text.Label("High alch", hasValue and Text.FormatGp(cost * HIGH_ALCH) or "-")
+    priceCells[2].content = Text.Label("Low alch", low and Text.FormatGp(low) or "-")
+    priceCells[3].content = Text.Label("High alch", high and Text.FormatGp(high) or "-")
 end
 
 local function sourceRows(item, crafting, shops, drops, lineChars)
@@ -95,7 +107,8 @@ local function open(item)
     if not okObj then obj = nil end
     local lineChars = page.geometry.lineChars
 
-    page.title.content = item.name .. " " .. Text.Colour(Text.YELLOW, "[" .. item.id .. "]")
+    page.title.content = item.name
+        .. (Settings.DEBUG and (" " .. Text.Colour(Text.YELLOW, "[" .. item.id .. "]")) or "")   -- id only when debugging
     examine = examineText(item)
     if size then ItemPage.Layout(size.w, size.h) end   -- the header height follows the examine text
     Widgets.SetItemIcon(page.icon, item.id)

@@ -29,7 +29,8 @@ PRICES_URL = "https://runescape.wiki/w/Module:GEPrices/data.json?action=raw"
 
 # page_name_sub is only needed to page through the bucket in order.
 ITEM_FIELDS = ["page_name_sub", "item_id", "examine", "noteable", "disassembleable", "weight",
-               "bankable", "lendable", "stacks_in_bank", "kept_on_death"]
+               "bankable", "lendable", "stacks_in_bank", "kept_on_death",
+               "high_alchemy_value", "low_alchemy_value"]
 
 
 def flag(row, field):
@@ -73,6 +74,8 @@ def item_entry(row):
         "b": flag(row, "bankable"),             # bankable
         "l": flag(row, "lendable"),             # lendable
         "sb": flag(row, "stacks_in_bank"),      # stacks in the bank
+        "ha": num(row.get("high_alchemy_value")),  # high alchemy value (some items, e.g. runes,
+        "la": num(row.get("low_alchemy_value")),   # don't follow the 60% / 40% rule)
         "k": clean(row.get("kept_on_death")),       # kept on death: always / reclaimable / never / safe ...
     }
 
@@ -98,7 +101,7 @@ def build_items():
     path = os.path.join(ROOT, "items.lua")
     header = lua_header("build_items.py", f"{len(by_id)} item ids", [
         "[id] = { e=examine (lines split by \\n) no=noteable di=disassembly w=weight b=bankable l=lendable",
-        "         sb=stacks in bank k=kept on death }",
+        "         sb=stacks in bank ha=high alch la=low alch k=kept on death }",
         "no / b / l / sb are only written when true; other fields missing = unknown",
     ])
     with open(path, "w", encoding="utf-8", newline="\n") as f:
